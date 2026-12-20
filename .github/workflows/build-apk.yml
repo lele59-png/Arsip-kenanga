@@ -1,31 +1,15 @@
-
-name: Build Arsip Kenanga APK
+name: Build Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
-    paths-ignore:
-      - "README.md"
-      - "*.md"
+    branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: arsip-kenanga-apk-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  NODE_VERSION: "22"
-  JAVA_VERSION: "21"
-  CAPACITOR_MAJOR: "7"
-
 jobs:
-  build-apk:
-    name: Build Android APK
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -36,45 +20,47 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: 22
+          cache: npm
 
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: 21
 
+      # FIX: removed the legacy "tools" package and the pinned
+      # cmdline-tools-version. Google no longer publishes "tools", which
+      # made sdkmanager exit 1 on the current runner image.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: true
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
 
-      - name: Install project dependencies
-        run: npm install --no-audit --no-fund
+      - name: Install dependencies
+        run: npm install
 
-      - name: Install Capacitor Android packages
+      - name: Add Capacitor if the Android project is missing
         run: |
-          npm install --no-save --no-audit --no-fund \
-            "@capacitor/core@^${CAPACITOR_MAJOR}" \
-            "@capacitor/cli@^${CAPACITOR_MAJOR}" \
-            "@capacitor/android@^${CAPACITOR_MAJOR}"
-
-      - name: Build web application
-        run: npm run build
-
-      - name: Create Capacitor configuration
-        run: |
-          cat > capacitor.config.json <<'EOF'
+          if [ ! -f capacitor.config.json ]; then
+            cat > capacitor.config.json << 'JSON'
           {
-            "appId": "com.arsipkenanga.game",
+            "appId": "com.kenanga.arsip",
             "appName": "Arsip Kenanga",
-            "webDir": "dist",
-            "server": {
-              "androidScheme": "https"
-            }
+            "webDir": "dist"
           }
-          EOF
+          JSON
+          fi
+          if [ ! -d android ]; then
+            npm install @capacitor/core@7 @capacitor/android@7
+            npm install -D @capacitor/cli@7
+            npx cap add android
+          fi
 
-      - name: Generate Android project
-        run: npx cap add android
+      - name: Build web app
+        run: npm run build
 
       - name: Sync web assets to Android
         run: npx cap sync android
@@ -83,22 +69,11 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
-      - name: Verify and rename APK
-        run: |
-          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "::error::APK was not generated"
-            exit 1
-          fi
-          cp "$APK_PATH" Arsip-Kenanga-debug.apk
-          ls -lh Arsip-Kenanga-debug.apk
-
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Arsip-Kenanga-APK
-          path: Arsip-Kenanga-debug.apk
+          name: app-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 14
