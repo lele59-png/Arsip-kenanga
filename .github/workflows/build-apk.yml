@@ -112,33 +112,10 @@ jobs:
           done
           [ "$OK" = "1" ] || { echo "Build gagal selepas 5 percubaan."; exit 1; }
 
-      - name: Sign APK
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Salin APK (belum ditandatangani)
         run: |
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          OUT=android/app/build/outputs/apk/release
-          UNSIGNED=$(ls "$OUT"/*-unsigned.apk | head -1)
-
-          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n\t' | base64 -d > release.jks
-          if ! keytool -list -keystore release.jks -storepass "$STORE_PASS" > /dev/null 2>&1; then
-            echo "GAGAL: keystore tak boleh dibuka. Semak secret ANDROID_KEYSTORE_BASE64 dan ANDROID_KEYSTORE_PASSWORD."
-            exit 1
-          fi
-
-          "$BT/zipalign" -f -p 4 "$UNSIGNED" aligned.apk
-          "$BT/apksigner" sign \
-            --ks release.jks \
-            --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASS \
-            --key-pass env:KEY_PASS \
-            --out "$APK_NAME" \
-            aligned.apk
-
-          rm -f release.jks aligned.apk
+          UNSIGNED=$(ls android/app/build/outputs/apk/release/*-unsigned.apk | head -1)
+          cp "$UNSIGNED" "$APK_NAME"
           ls -l "$APK_NAME"
 
       - name: Upload artifact APK
@@ -146,14 +123,3 @@ jobs:
         with:
           name: ${{ env.APK_NAME }}
           path: ${{ env.APK_NAME }}
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION_NAME }}
-          name: Arsip Kenanga ${{ env.VERSION_NAME }}
-          files: ${{ env.APK_NAME }}
-          make_latest: true
-          body: |
-            Build #${{ github.run_number }} dari commit ${{ github.sha }}.
-            Pasang APK ini di Android.
