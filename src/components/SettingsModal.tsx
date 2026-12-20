@@ -1,0 +1,275 @@
+import { Gauge, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { DEFAULT_SETTINGS, GRAPHICS_PRESETS } from '../game/settings';
+import type { GameSettings, GraphicsPreset, TargetFpsOption } from '../game/types';
+
+interface SettingsModalProps {
+  settings: GameSettings;
+  currentFps: number;
+  onChange: (next: GameSettings) => void;
+  onClose: () => void;
+}
+
+const FPS_OPTIONS: TargetFpsOption[] = [30, 60, 90, 120];
+const PRESET_ORDER: GraphicsPreset[] = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'];
+
+export function SettingsModal({
+  settings,
+  currentFps,
+  onChange,
+  onClose,
+}: SettingsModalProps) {
+  const applyPreset = (preset: GraphicsPreset) => {
+    onChange({
+      ...settings,
+      graphicsPreset: preset,
+      ...GRAPHICS_PRESETS[preset].values,
+    });
+  };
+
+  const setField = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
+    onChange({
+      ...settings,
+      [key]: value,
+    });
+  };
+
+  const fpsColor =
+    currentFps >= settings.targetFps * 0.85
+      ? 'text-[#87e0b6]'
+      : currentFps >= settings.targetFps * 0.55
+        ? 'text-[#ffd275]'
+        : 'text-[#ff7d87]';
+
+  return (
+    <div
+      className="fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-5 bg-black/82 animate-backdrop-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-xl max-h-[92%] pixel-panel flex flex-col overflow-hidden text-[#ece6dc]">
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#3a3140] bg-[#16121b]">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#d9a05b]" />
+            <div>
+              <h2 className="font-pixel text-sm text-[#f0cfa0]">PENGATURAN GRAFIK & FPS</h2>
+              <p className="text-[11px] text-[#9e94a8]">
+                Atur kualitas visual & kunci frame rate tetap stabil di target pilihan.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 flex items-center justify-center bg-[#231d29] hover:bg-[#342b3d] border border-[#5a4d66] cursor-pointer"
+            aria-label="Tutup Pengaturan"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+          {/* FPS Limiter Section */}
+          <div className="p-3 bg-[#15111a] border border-[#3d3347] flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Gauge className="w-4 h-4 text-[#87e0b6]" />
+                <span className="font-pixel text-[11px] text-[#f2e8da]">TARGET FPS</span>
+              </div>
+              <span className="font-mono-hud text-[11px] text-[#aba0b5]">
+                Aktif: <strong className={fpsColor}>{currentFps} FPS</strong> / Kunci{' '}
+                <strong className="text-[#ffd984]">{settings.targetFps} FPS</strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {FPS_OPTIONS.map((fps) => {
+                const active = settings.targetFps === fps;
+                return (
+                  <button
+                    key={fps}
+                    type="button"
+                    onClick={() => setField('targetFps', fps)}
+                    className={`py-2 text-xs font-mono-hud font-bold border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#214234] border-[#78d9ab] text-[#dcfff0]'
+                        : 'bg-[#1b1622] border-[#3d3347] text-[#a99eb3] hover:text-[#ece6dc]'
+                    }`}
+                  >
+                    {fps} FPS
+                    {fps === 90 && (
+                      <span className="block text-[9px] font-sans font-normal text-[#87e0b6]">
+                        Optimal
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-[#9b90a6]">
+              Default dikunci di <strong>90 FPS</strong> agar gerakan tetap halus dan stabil. Layar 60Hz otomatis menyesuaikan ke batas perangkat.
+            </p>
+          </div>
+
+          {/* Graphics Presets */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="font-pixel text-[11px] text-[#f0cfa0]">PRESET GRAFIK</span>
+              <span className="text-[10px] text-[#9e94a8]">
+                {GRAPHICS_PRESETS[settings.graphicsPreset].desc}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {PRESET_ORDER.map((preset) => {
+                const active = settings.graphicsPreset === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`py-2 text-xs font-medium border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#3d2b1f] border-[#e3b354] text-[#ffe9bd]'
+                        : 'bg-[#17131d] border-[#3b3145] text-[#afa3ba] hover:text-[#ece6dc]'
+                    }`}
+                  >
+                    {GRAPHICS_PRESETS[preset].label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Fine Sliders */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="p-3 bg-[#15111a] border border-[#362c40] flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#dfd6e6]">Skala Resolusi Piksel</span>
+                <span className="font-mono-hud text-[#ffd984]">
+                  {Math.round(settings.renderScale * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.65}
+                max={1.25}
+                step={0.05}
+                value={settings.renderScale}
+                onChange={(e) => setField('renderScale', Number(e.target.value))}
+                className="pixel-range w-full"
+              />
+            </label>
+
+            <label className="p-3 bg-[#15111a] border border-[#362c40] flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#dfd6e6]">Kepadatan Partikel Debu</span>
+                <span className="font-mono-hud text-[#ffd984]">
+                  {Math.round(settings.dustDensity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.4}
+                step={0.1}
+                value={settings.dustDensity}
+                onChange={(e) => setField('dustDensity', Number(e.target.value))}
+                className="pixel-range w-full"
+              />
+            </label>
+          </div>
+
+          {/* Visual Effect Toggles */}
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { key: 'scanlines', label: 'Garis CRT (Scanlines)' },
+                { key: 'crtGlitch', label: 'Glitch & Aberrasi Kritis' },
+                { key: 'windowBeams', label: 'Sinar Bulan Jendela' },
+                { key: 'showFps', label: 'Tampilkan FPS di Layar' },
+              ] as const
+            ).map((item) => {
+              const on = settings[item.key];
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setField(item.key, !on)}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 text-[11px] border cursor-pointer transition-colors ${
+                    on
+                      ? 'bg-[#251f2d] border-[#c89a4a] text-[#fff0d4]'
+                      : 'bg-[#141118] border-[#322a3a] text-[#8d8299]'
+                  }`}
+                >
+                  <span className="text-left">{item.label}</span>
+                  <span
+                    className={`font-pixel text-[9px] px-1.5 py-0.5 ${
+                      on ? 'bg-[#2a5440] text-[#b8ffe0]' : 'bg-[#26202e] text-[#8a7e96]'
+                    }`}
+                  >
+                    {on ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Audio Horror Preset Selector */}
+          <div className="p-3 bg-[#15111a] border border-[#3d3347] flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="font-pixel text-[11px] text-[#f2e8da]">PRESET AUDIO HOROR</span>
+              <span className="text-[10px] text-[#9e94a8]">Binaural & Bisikan Atmosfer</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'classic', label: 'Klasik Eerie', desc: 'Dengungan rendah horor konvensional' },
+                  { id: 'binaural', label: 'Binaural Drone', desc: 'Frekuensi entrainment θ 40Hz' },
+                  { id: 'whispers', label: 'Bisikan Ethereal', desc: 'Harmonik bisikan latar belakang' },
+                ] as const
+              ).map((preset) => {
+                const active = settings.ambientPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setField('ambientPreset', preset.id)}
+                    className={`p-2 text-left border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#3b2732] border-[#e36573] text-[#ffdbe0]'
+                        : 'bg-[#18141f] border-[#3b3047] text-[#a99eb3] hover:text-[#ece6dc]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold">{preset.label}</div>
+                    <div className="text-[9px] text-[#8e8299] mt-0.5 line-clamp-1">{preset.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-[#3a3140] bg-[#16121b]">
+          <button
+            type="button"
+            onClick={() => onChange({ ...DEFAULT_SETTINGS })}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs text-[#cfc4d6] hover:text-white bg-[#211b29] border border-[#4a3f57] cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Default (90 FPS)
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 text-xs font-bold pixel-btn bg-[#b87b39] hover:bg-[#cf8e46] border-[#f2c485] text-[#140d08] cursor-pointer"
+          >
+            Simpan & Tutup
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Arsip Kenanga",
+  "short_name": "Arsip Kenanga",
+  "description": "Game RPG horror puzzle investigasi paranormal dengan grafis pixel art.",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#07060a",
+  "theme_color": "#07060a",
+  "start_url": "/"
+}
