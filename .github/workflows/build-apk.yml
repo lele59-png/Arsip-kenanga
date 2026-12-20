@@ -1,79 +1,159 @@
-name: Build Android APK
+name: Build APK
 
 on:
-  workflow_dispatch:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: 22
-          cache: npm
+          bun-version: latest
 
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-
-      # FIX: removed the legacy "tools" package and the pinned
-      # cmdline-tools-version. Google no longer publishes "tools", which
-      # made sdkmanager exit 1 on the current runner image.
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: true
-          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          java-version: "21"
 
       - name: Install dependencies
-        run: npm install
+        run: bun install
 
-      - name: Add Capacitor if the Android project is missing
+      - name: Pasang Capacitor (jika belum ada)
+        run: |
+          if ! grep -q '"@capacitor/core"' package.json; then
+            bun add @capacitor/core@^7.0.0 @capacitor/android@^7.0.0
+            bun add -d @capacitor/cli@^7.0.0
+          fi
+
+      - name: Sediakan konfigurasi Capacitor
         run: |
           if [ ! -f capacitor.config.json ]; then
-            cat > capacitor.config.json << 'JSON'
+            cat > capacitor.config.json <<'JSON'
           {
-            "appId": "com.kenanga.arsip",
+            "appId": "com.zer0.arsipkenanga",
             "appName": "Arsip Kenanga",
-            "webDir": "dist"
+            "webDir": "dist",
+            "android": {
+              "backgroundColor": "#000000"
+            }
           }
           JSON
           fi
-          if [ ! -d android ]; then
-            npm install @capacitor/core@7 @capacitor/android@7
-            npm install -D @capacitor/cli@7
-            npx cap add android
-          fi
+          cat capacitor.config.json
 
       - name: Build web app
-        run: npm run build
+        run: bun run build
 
-      - name: Sync web assets to Android
-        run: npx cap sync android
+      - name: Tetapkan versi & nama APK
+        run: |
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "APK_NAME=Arsip-Kenanga-${VERSION_NAME}.apk" >> "$GITHUB_ENV"
 
-      - name: Build debug APK
+      - name: Create Android project (hanya jika belum ada)
+        run: |
+          if [ ! -d android ]; then
+            bunx cap add android
+          fi
+
+      - name: Sync web assets ke Android
+        run: bunx cap sync android
+
+      - name: Pasang nama app & orientasi landskap
+        run: |
+          STRINGS=android/app/src/main/res/values/strings.xml
+          if [ -f "$STRINGS" ]; then
+            sed -i -E 's|<string name="app_name">[^<]*</string>|<string name="app_name">Arsip Kenanga</string>|' "$STRINGS"
+            sed -i -E 's|<string name="title_activity_main">[^<]*</string>|<string name="title_activity_main">Arsip Kenanga</string>|' "$STRINGS"
+          fi
+
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'screenOrientation' "$MANIFEST"; then
+            sed -i 's|<activity|<activity android:screenOrientation="sensorLandscape"|' "$MANIFEST"
+          fi
+          grep -n "screenOrientation" "$MANIFEST" || true
+
+      - name: Set versionCode & versionName
+        run: |
+          sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]*\"/versionName \"$VERSION_NAME\"/" android/app/build.gradle
+          grep -E "versionCode|versionName" android/app/build.gradle
+
+      - name: Build APK (unsigned)
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          OK=0
+          for i in 1 2 3 4 5; do
+            if ./gradlew assembleRelease --no-daemon; then
+              OK=1
+              break
+            fi
+            echo "Percubaan $i gagal (kemungkinan 429 dari Maven). Tunggu 90 saat..."
+            sleep 90
+          done
+          [ "$OK" = "1" ] || { echo "Build gagal selepas 5 percubaan."; exit 1; }
 
-      - name: Upload APK
+      - name: Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          OUT=android/app/build/outputs/apk/release
+          UNSIGNED=$(ls "$OUT"/*-unsigned.apk | head -1)
+
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n\t' | base64 -d > release.jks
+          if ! keytool -list -keystore release.jks -storepass "$STORE_PASS" > /dev/null 2>&1; then
+            echo "GAGAL: keystore tak boleh dibuka. Semak secret ANDROID_KEYSTORE_BASE64 dan ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          fi
+
+          "$BT/zipalign" -f -p 4 "$UNSIGNED" aligned.apk
+          "$BT/apksigner" sign \
+            --ks release.jks \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASS \
+            --key-pass env:KEY_PASS \
+            --out "$APK_NAME" \
+            aligned.apk
+
+          rm -f release.jks aligned.apk
+          ls -l "$APK_NAME"
+
+      - name: Upload artifact APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: Arsip Kenanga ${{ env.VERSION_NAME }}
+          files: ${{ env.APK_NAME }}
+          make_latest: true
+          body: |
+            Build #${{ github.run_number }} dari commit ${{ github.sha }}.
+            Pasang APK ini di Android.
