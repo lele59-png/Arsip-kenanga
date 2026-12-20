@@ -1,15 +1,22 @@
+
 name: Build Arsip Kenanga APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
     paths-ignore:
       - "README.md"
       - "*.md"
 
 permissions:
   contents: read
+
+concurrency:
+  group: arsip-kenanga-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   NODE_VERSION: "22"
@@ -30,22 +37,26 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
 
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install project dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Install Capacitor Android packages
-        run: npm install --no-save @capacitor/core@^${{ env.CAPACITOR_MAJOR }} @capacitor/cli@^${{ env.CAPACITOR_MAJOR }} @capacitor/android@^${{ env.CAPACITOR_MAJOR }}
+        run: |
+          npm install --no-save --no-audit --no-fund \
+            "@capacitor/core@^${CAPACITOR_MAJOR}" \
+            "@capacitor/cli@^${CAPACITOR_MAJOR}" \
+            "@capacitor/android@^${CAPACITOR_MAJOR}"
 
       - name: Build web application
         run: npm run build
@@ -64,10 +75,10 @@ jobs:
           EOF
 
       - name: Generate Android project
-        run: npx cap add android
+        run: npx --yes cap add android
 
       - name: Sync web assets to Android
-        run: npx cap sync android
+        run: npx --yes cap sync android
 
       - name: Build debug APK
         working-directory: android
@@ -75,8 +86,15 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Arsip-Kenanga-debug.apk
+      - name: Verify and rename APK
+        run: |
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH" || {
+            echo "::error::APK was not generated"
+            exit 1
+          }
+          cp "$APK_PATH" Arsip-Kenanga-debug.apk
+          ls -lh Arsip-Kenanga-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -85,4 +103,3 @@ jobs:
           path: Arsip-Kenanga-debug.apk
           if-no-files-found: error
           retention-days: 14
-          
