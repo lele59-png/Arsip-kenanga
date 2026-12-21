@@ -6,7 +6,21 @@ export type GameScreen =
   | 'JOURNAL'
   | 'LAYOUT_EDIT'
   | 'VICTORY'
+  | 'VICTORY_3D'
+  | 'DEFEAT_3D'
   | 'GAME_OVER';
+
+export type WeatherMode = 'storm' | 'rain' | 'calm';
+
+export interface SpeedrunRecord {
+  id: string;
+  timeMs: number;
+  difficulty: DifficultyMode;
+  faints: number;
+  cluesFound: number;
+  polaroidScore: number;
+  date: string;
+}
 
 export type FlashlightMode = 'OFF' | 'NORMAL' | 'UV';
 
@@ -77,7 +91,7 @@ export type PropKind =
   | 'stairs_down'
   | 'archive_cabinet';
 
-export type PuzzleId = 'clock' | 'piano' | 'breaker' | 'safe' | 'ritual' | 'archive_lock';
+export type PuzzleId = 'clock' | 'piano' | 'breaker' | 'safe' | 'ritual' | 'archive_lock' | 'nurse_quiz' | 'cryptogram';
 
 export interface ArchiveDiaryDef {
   id: string;
@@ -221,7 +235,8 @@ export type ControlId =
   | 'sprint'
   | 'journal'
   | 'item'
-  | 'flash';
+  | 'flash'
+  | 'polaroid';
 
 export type ControlLayoutMap = Record<ControlId, ControlItemConfig>;
 
@@ -247,9 +262,17 @@ export interface HudSnapshot {
   dialog: DialogMessage | null;
   whispers: WhisperMessage[];
   elapsedSeconds: number;
+  elapsedMs: number;
   flashCooldown: number;
   pillCount: number;
   batteryPackCount: number;
+  polaroidCount: number;
+  faintCount: number;
+  maxFaints: number;
+  faintPhase: 'none' | 'blackout' | 'waking';
+  faintProgress: number;
+  endingBeat: number;
+  weatherMode: WeatherMode;
   objectiveText: string;
   gameOverReason: string;
   muted: boolean;
@@ -267,6 +290,19 @@ export interface HudSnapshot {
   checkpointLabel: string | null;
   checkpointBanner: boolean;
   jumpscareAlpha: number;
+  redLightningAlpha: number;
+  sanityDistortion: number;
+  polaroidScore: number;
+  pointerLocked: boolean;
+  minimap: {
+    px: number;
+    py: number;
+    yaw: number;
+    floor: 1 | 2;
+    ghostX: number;
+    ghostY: number;
+    ghostNear: boolean;
+  };
 }
 
 export type GraphicsPreset = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
@@ -281,6 +317,8 @@ export interface GameSettings {
   crtGlitch: boolean;
   windowBeams: boolean;
   showFps: boolean;
+  speedrunTimer: boolean;
+  weatherMode: WeatherMode;
   ambientPreset: 'classic' | 'binaural' | 'whispers';
 }
 

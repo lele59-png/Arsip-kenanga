@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Camera,
   Eye,
   Flashlight,
   Move,
@@ -25,6 +26,7 @@ export const DEFAULT_CONTROL_LAYOUT: ControlLayoutMap = {
   emf: { id: 'emf', label: 'EMF', xPct: 65, yPct: 84, scale: 0.86, opacity: 0.78 },
   item: { id: 'item', label: 'Item', xPct: 65, yPct: 67, scale: 0.86, opacity: 0.78 },
   journal: { id: 'journal', label: 'Jurnal', xPct: 88, yPct: 45, scale: 0.86, opacity: 0.78 },
+  polaroid: { id: 'polaroid', label: 'Kamera Polaroid', xPct: 65, yPct: 53, scale: 0.86, opacity: 0.78 },
 };
 
 export const LEFT_HANDED_LAYOUT: ControlLayoutMap = {
@@ -36,6 +38,7 @@ export const LEFT_HANDED_LAYOUT: ControlLayoutMap = {
   emf: { id: 'emf', label: 'EMF', xPct: 35, yPct: 84, scale: 0.86, opacity: 0.78 },
   item: { id: 'item', label: 'Item', xPct: 35, yPct: 67, scale: 0.86, opacity: 0.78 },
   journal: { id: 'journal', label: 'Jurnal', xPct: 12, yPct: 45, scale: 0.86, opacity: 0.78 },
+  polaroid: { id: 'polaroid', label: 'Kamera Polaroid', xPct: 35, yPct: 53, scale: 0.86, opacity: 0.78 },
 };
 
 export const COMPACT_LAYOUT: ControlLayoutMap = {
@@ -47,6 +50,7 @@ export const COMPACT_LAYOUT: ControlLayoutMap = {
   emf: { id: 'emf', label: 'EMF', xPct: 70, yPct: 86, scale: 0.74, opacity: 0.68 },
   item: { id: 'item', label: 'Item', xPct: 70, yPct: 72, scale: 0.74, opacity: 0.68 },
   journal: { id: 'journal', label: 'Jurnal', xPct: 91, yPct: 54, scale: 0.74, opacity: 0.68 },
+  polaroid: { id: 'polaroid', label: 'Kamera Polaroid', xPct: 70, yPct: 58, scale: 0.74, opacity: 0.68 },
 };
 
 export function loadSavedLayout(): ControlLayoutMap {
@@ -88,6 +92,7 @@ interface ControlHUDProps {
   onOpenJournal: () => void;
   onUseItem: () => void;
   onStunFlash: () => void;
+  onTakePolaroid: () => void;
   landscapeRotated?: boolean;
 }
 
@@ -105,6 +110,7 @@ export function ControlHUD({
   onOpenJournal,
   onUseItem,
   onStunFlash,
+  onTakePolaroid,
   landscapeRotated = false,
 }: ControlHUDProps) {
   const [selectedId, setSelectedId] = useState<ControlId>('joystick');
@@ -570,6 +576,30 @@ export function ControlHUD({
           <Sparkles className="w-2.5 h-2.5 hidden" />
           {hud.cluesFound.length}
         </span>
+      </button>
+
+      {/* === 9. POLAROID CAMERA === */}
+      <button
+        type="button"
+        style={wrapStyle(layout.polaroid)}
+        onPointerDown={(e) => {
+          if (editing) handleEditPointerDown('polaroid', e);
+          else {
+            e.preventDefault();
+            onTakePolaroid();
+          }
+        }}
+        onPointerMove={handleEditPointerMove}
+        onPointerUp={handleEditPointerUp}
+        className={`w-[54px] h-[54px] rounded-full flex flex-col items-center justify-center gap-0.5 pixel-btn cursor-pointer ${
+          hud.polaroidCount > 0
+            ? 'bg-[#3b223d]/90 border-[#dfa6ff] text-[#f7e6ff]'
+            : 'bg-[#17131c]/80 border-[#484052] text-[#7c7485]'
+        } ${isSelectedClass('polaroid')}`}
+        aria-label="Kamera Polaroid"
+      >
+        <Camera className="w-4 h-4" />
+        <span className="font-pixel text-[8px] leading-none">FOTO {hud.polaroidCount}</span>
       </button>
     </>
   );

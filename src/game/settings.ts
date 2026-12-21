@@ -3,14 +3,16 @@ import type { GameSettings, GraphicsPreset } from './types';
 export const SETTINGS_STORAGE_KEY = 'arsip_kenanga_settings_v1';
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  graphicsPreset: 'HIGH',
-  targetFps: 90,
-  renderScale: 1.0,
-  dustDensity: 1.0,
-  scanlines: true,
-  crtGlitch: true,
+  graphicsPreset: 'MEDIUM',
+  targetFps: 120,
+  renderScale: 0.85,
+  dustDensity: 0.55,
+  scanlines: false,
+  crtGlitch: false,
   windowBeams: true,
   showFps: false,
+  speedrunTimer: true,
+  weatherMode: 'storm',
   ambientPreset: 'classic',
 };
 
@@ -109,6 +111,16 @@ export function loadSavedSettings(): GameSettings {
       windowBeams:
         typeof parsed.windowBeams === 'boolean' ? parsed.windowBeams : DEFAULT_SETTINGS.windowBeams,
       showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : DEFAULT_SETTINGS.showFps,
+      speedrunTimer:
+        typeof parsed.speedrunTimer === 'boolean'
+          ? parsed.speedrunTimer
+          : DEFAULT_SETTINGS.speedrunTimer,
+      weatherMode:
+        parsed.weatherMode === 'storm' ||
+        parsed.weatherMode === 'rain' ||
+        parsed.weatherMode === 'calm'
+          ? parsed.weatherMode
+          : DEFAULT_SETTINGS.weatherMode,
       ambientPreset:
         parsed.ambientPreset === 'classic' ||
         parsed.ambientPreset === 'binaural' ||

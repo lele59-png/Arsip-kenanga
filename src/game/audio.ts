@@ -183,23 +183,27 @@ export class HorrorAudio {
       this.stepTimer = 0.2;
     }
 
-    // Extra eerie ambient audio events when Sanity < 40%
-    if (sanity < 40) {
+    // Extra eerie ambient audio events when Sanity < 50%
+    if (sanity < 50) {
       this.lowSanityEventTimer -= dt;
       if (this.lowSanityEventTimer <= 0) {
-        const dread = (40 - sanity) / 40; // 0..1
-        this.lowSanityEventTimer = Math.max(3.6, 10.5 - dread * 6.0) + Math.random() * 2.5;
+        const dread = (50 - sanity) / 50; // 0..1
+        this.lowSanityEventTimer = Math.max(3.2, 9.8 - dread * 5.8) + Math.random() * 2.4;
         const roll = Math.random();
-        if (roll < 0.34) {
+        if (roll < 0.24) {
+          this.playWallKnock();
+        } else if (roll < 0.46) {
+          this.playFallingObject();
+        } else if (roll < 0.65) {
           this.playDoorCreak();
-        } else if (roll < 0.7) {
+        } else if (roll < 0.84) {
           this.playDistantFootsteps();
         } else {
           this.playWhisper();
         }
       }
     } else {
-      this.lowSanityEventTimer = 3.8;
+      this.lowSanityEventTimer = 3.2;
     }
   }
 
@@ -494,6 +498,97 @@ export class HorrorAudio {
     }
   }
 
+  public playWallKnock(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const base = this.ctx.currentTime;
+    const pan = (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.4);
+    const knocks = 3 + (Math.random() > 0.65 ? 1 : 0);
+
+    for (let i = 0; i < knocks; i++) {
+      const t = base + i * (0.28 + Math.random() * 0.08);
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(145 + Math.random() * 28, t);
+      osc.frequency.exponentialRampToValueAtTime(52, t + 0.08);
+
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18 + Math.random() * 0.05, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+
+      osc.connect(g);
+      this.connectWithPan(g, pan);
+      osc.start(t);
+      osc.stop(t + 0.12);
+
+      if (this.noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 460 + Math.random() * 140;
+        bp.Q.value = 2.8;
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(0.09, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+        src.connect(bp);
+        bp.connect(ng);
+        this.connectWithPan(ng, pan);
+        src.start(t, Math.random() * 0.5, 0.07);
+      }
+    }
+  }
+
+  public playFallingObject(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuffer) return;
+    const base = this.ctx.currentTime;
+    const pan = (Math.random() - 0.5) * 1.5;
+
+    // Initial startled crash + 3 decaying floor bounces
+    const hits = [
+      { delay: 0, vol: 0.24, freq: 920, dur: 0.18 },
+      { delay: 0.17, vol: 0.13, freq: 680, dur: 0.11 },
+      { delay: 0.31, vol: 0.075, freq: 520, dur: 0.08 },
+      { delay: 0.42, vol: 0.04, freq: 440, dur: 0.06 },
+    ];
+
+    for (const hit of hits) {
+      const t = base + hit.delay;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(hit.freq + Math.random() * 220, t);
+      bp.Q.value = 1.8;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(hit.vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + hit.dur);
+
+      src.connect(bp);
+      bp.connect(g);
+      this.connectWithPan(g, pan);
+      src.start(t, Math.random() * 0.4, hit.dur + 0.02);
+
+      // Subtle low body thud on first drop
+      if (hit.delay === 0) {
+        const osc = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(110, t);
+        osc.frequency.exponentialRampToValueAtTime(34, t + 0.16);
+        og.gain.setValueAtTime(0.22, t);
+        og.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        osc.connect(og);
+        this.connectWithPan(og, pan);
+        osc.start(t);
+        osc.stop(t + 0.2);
+      }
+    }
+  }
+
   public playPageFlip(): void {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuffer) return;
@@ -552,6 +647,86 @@ export class HorrorAudio {
       ng.connect(this.masterGain);
       n.start(now, 0, 0.09);
     }
+  }
+
+  public playPolaroidClick(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // 1. Flash capacitor charge whine
+    const charge = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    charge.type = 'sine';
+    charge.frequency.setValueAtTime(650, now);
+    charge.frequency.exponentialRampToValueAtTime(1850, now + 0.28);
+    cg.gain.setValueAtTime(0.001, now);
+    cg.gain.linearRampToValueAtTime(0.15, now + 0.1);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    charge.connect(cg);
+    cg.connect(this.masterGain);
+    charge.start(now);
+    charge.stop(now + 0.35);
+
+    // 2. Shutter click & mechanical snap
+    const click = this.ctx.createOscillator();
+    const clg = this.ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(320, now + 0.28);
+    click.frequency.exponentialRampToValueAtTime(80, now + 0.36);
+    clg.gain.setValueAtTime(0.25, now + 0.28);
+    clg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    click.connect(clg);
+    clg.connect(this.masterGain);
+    click.start(now + 0.28);
+    click.stop(now + 0.4);
+
+    // 3. Photo ejection whir noise
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, now + 0.34);
+      bp.frequency.linearRampToValueAtTime(2200, now + 0.75);
+      bp.Q.value = 4.5;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now + 0.34);
+      ng.gain.linearRampToValueAtTime(0.12, now + 0.4);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+      n.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      n.start(now + 0.34, 0, 0.5);
+    }
+  }
+
+  public playCreakyWood(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.45 + Math.random() * 0.25;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    const startF = 85 + Math.random() * 35;
+    osc.frequency.setValueAtTime(startF, now);
+    osc.frequency.exponentialRampToValueAtTime(startF * 1.6, now + dur * 0.5);
+    osc.frequency.exponentialRampToValueAtTime(startF * 0.8, now + dur);
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 420;
+    bp.Q.value = 6.0;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.05);
   }
 
   public playHintChime(): void {

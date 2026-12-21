@@ -1,6 +1,6 @@
-import { Gauge, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { CloudLightning, CloudRain, Gauge, Moon, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { DEFAULT_SETTINGS, GRAPHICS_PRESETS } from '../game/settings';
-import type { GameSettings, GraphicsPreset, TargetFpsOption } from '../game/types';
+import type { GameSettings, GraphicsPreset, TargetFpsOption, WeatherMode } from '../game/types';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -99,7 +99,7 @@ export function SettingsModal({
                     }`}
                   >
                     {fps} FPS
-                    {fps === 90 && (
+                    {fps === 120 && (
                       <span className="block text-[9px] font-sans font-normal text-[#87e0b6]">
                         Optimal
                       </span>
@@ -109,7 +109,7 @@ export function SettingsModal({
               })}
             </div>
             <p className="text-[10px] text-[#9b90a6]">
-              Default dikunci di <strong>90 FPS</strong> agar gerakan tetap halus dan stabil. Layar 60Hz otomatis menyesuaikan ke batas perangkat.
+              Default dikunci ke target <strong>120 FPS</strong> agar gerakan tetap super halus. Layar 60Hz/90Hz otomatis mengikuti batas perangkat.
             </p>
           </div>
 
@@ -189,6 +189,7 @@ export function SettingsModal({
                 { key: 'crtGlitch', label: 'Glitch & Aberrasi Kritis' },
                 { key: 'windowBeams', label: 'Sinar Bulan Jendela' },
                 { key: 'showFps', label: 'Tampilkan FPS di Layar' },
+                { key: 'speedrunTimer', label: 'Timer Speedrun' },
               ] as const
             ).map((item) => {
               const on = settings[item.key];
@@ -214,6 +215,43 @@ export function SettingsModal({
                 </button>
               );
             })}
+          </div>
+
+          {/* External Weather Outside Windows */}
+          <div className="p-3 bg-[#15111a] border border-[#3d3347] flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="font-pixel text-[11px] text-[#b8e4ff]">CUACA LUAR JENDELA</span>
+              <span className="text-[10px] text-[#9e94a8]">Hujan & petir atmosferik</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'storm', label: 'Badai Petir', desc: 'Hujan deras & kilat', Icon: CloudLightning },
+                  { id: 'rain', label: 'Hujan Deras', desc: 'Rintik lebat & redup', Icon: CloudRain },
+                  { id: 'calm', label: 'Malam Tenang', desc: 'Cahaya bulan sunyi', Icon: Moon },
+                ] as Array<{ id: WeatherMode; label: string; desc: string; Icon: typeof CloudLightning }>
+              ).map(({ id, label, desc, Icon }) => {
+                const active = settings.weatherMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setField('weatherMode', id)}
+                    className={`p-2 text-left border cursor-pointer transition-colors flex flex-col gap-0.5 ${
+                      active
+                        ? 'bg-[#183042] border-[#6bb8e8] text-[#e0f4ff]'
+                        : 'bg-[#18141f] border-[#3b3047] text-[#a99eb3] hover:text-[#ece6dc]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </div>
+                    <span className="text-[9px] text-[#8e9ab0]">{desc}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Audio Horror Preset Selector */}
@@ -259,7 +297,7 @@ export function SettingsModal({
             className="flex items-center gap-1.5 px-3 py-2 text-xs text-[#cfc4d6] hover:text-white bg-[#211b29] border border-[#4a3f57] cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Default (90 FPS)
+            Default (120 FPS)
           </button>
           <button
             type="button"

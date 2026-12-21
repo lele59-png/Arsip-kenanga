@@ -29,6 +29,15 @@ export const ROOMS: RoomDef[] = [
 ];
 
 export const CLUES: Record<string, ClueDef> = {
+  foto_polaroid_spektral: {
+    id: 'foto_polaroid_spektral',
+    title: 'Foto Spektral Polaroid',
+    room: 'Seluruh Panti',
+    category: 'Artefak',
+    summary: 'Hasil jepretan kamera polaroid instan yang merekam siluet arwah gentayangan.',
+    detail:
+      'Kertas foto polaroid menunjukkan wujud keperakan seorang anak tanpa wajah di koridor redup. Catatan di sisi belakang: "Mereka tidak berniat jahat, mereka hanya tersesat dalam kobaran api masa lalu."',
+  },
   buku_tamu: {
     id: 'buku_tamu',
     title: 'Buku Tamu 1987',
@@ -755,6 +764,17 @@ export function createInitialInteractables(): InteractableObj[] {
       examineText: 'Panel sekring utama untuk membuka kunci elektronik bawah tanah.',
     },
     {
+      id: 'nurse_quiz_desk',
+      tx: 28,
+      ty: 17,
+      solid: true,
+      kind: 'desk',
+      label: 'Meja Sumpah Perawat',
+      puzzleId: 'nurse_quiz',
+      emfStrength: 4,
+      examineText: 'Buku catatan evaluasi malam berisi kuiz teka-teki sejarah panti.',
+    },
+    {
       id: 'uv_utility',
       tx: 30,
       ty: 16,
@@ -823,6 +843,17 @@ export function createInitialInteractables(): InteractableObj[] {
       puzzleId: 'ritual',
       emfStrength: 5,
       examineText: 'Lingkaran kapur tempat menyegel Arwah Penjaga Kenanga.',
+    },
+    {
+      id: 'cryptogram_wall',
+      tx: 19,
+      ty: 2,
+      solid: true,
+      kind: 'altar',
+      label: 'Dinding Kriptogram Kuno',
+      puzzleId: 'cryptogram',
+      emfStrength: 4,
+      examineText: 'Pahatan simbol kuno berisi teka-teki sandi perlindungan bawah tanah.',
     },
     {
       id: 'basement_candle_l',

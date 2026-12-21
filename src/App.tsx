@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Film,
+  Home,
   Lightbulb,
+  Monitor,
   Move,
   Pause,
   Play,
   RotateCcw,
   Save,
   Settings,
+  Timer,
   Trophy,
   Volume2,
   VolumeX,
@@ -20,10 +23,12 @@ import {
   loadSavedLayout,
 } from './components/ControlHUD';
 import { JournalModal } from './components/JournalModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { PuzzleModal } from './components/PuzzleModals';
 import { SettingsModal } from './components/SettingsModal';
 import { StoryCutsceneModal } from './components/StoryCutsceneModal';
 import { ArsipKenangaEngine } from './game/engine';
+import { formatSpeedrun } from './game/leaderboard';
 import { loadSavedSettings, saveSettings } from './game/settings';
 import type {
   ControlLayoutMap,
@@ -57,9 +62,17 @@ const INITIAL_HUD: HudSnapshot = {
   dialog: null,
   whispers: [],
   elapsedSeconds: 0,
+  elapsedMs: 0,
   flashCooldown: 0,
   pillCount: 1,
   batteryPackCount: 1,
+  polaroidCount: 3,
+  faintCount: 0,
+  maxFaints: 5,
+  faintPhase: 'none',
+  faintProgress: 0,
+  endingBeat: 0,
+  weatherMode: 'storm',
   objectiveText: 'Pecahkan teka-teki Jam Bandul di Serambi Utama (gunakan UV)',
   gameOverReason: '',
   muted: false,
@@ -76,8 +89,21 @@ const INITIAL_HUD: HudSnapshot = {
   checkpointLabel: null,
   checkpointBanner: false,
   jumpscareAlpha: 0,
+  redLightningAlpha: 0,
+  sanityDistortion: 0,
+  polaroidScore: 0,
+  pointerLocked: false,
+  minimap: {
+    px: 17.5,
+    py: 13.5,
+    yaw: 0,
+    floor: 1,
+    ghostX: 10.5,
+    ghostY: 13.5,
+    ghostNear: false,
+  },
   tutorialSteps: [
-    { id: 'move', label: 'Gerakkan Joystick / WASD', done: false },
+    { id: 'move', label: 'Gerak WASD / Joystick & Geser Layar', done: false },
     { id: 'uv', label: 'Nyalakan Lampu UV [F]', done: false },
     { id: 'clue', label: 'Temukan 1 Bukti [E]', done: false },
     { id: 'link', label: 'Hubungkan Bukti di Jurnal [J]', done: false },
@@ -141,6 +167,7 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSavedSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showAchievements, setShowAchievements] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   useEffect(() => {
     const syncOrientation = () => {
@@ -270,30 +297,72 @@ export default function App() {
           : undefined
       }
     >
-      {/* Isolated Full-Viewport Pixel Canvas */}
+      {/* Isolated Full-Viewport 3D WebGL Canvas */}
       <canvas
         ref={canvasRef}
-        className="pixel-canvas block w-full h-full"
-        aria-label="Dunia Game Arsip Kenanga"
+        className={`block w-full h-full ${hud.screen === 'PLAYING' ? 'cursor-crosshair' : ''} ${
+          hud.screen === 'PLAYING' && (hud.jumpscareAlpha > 0.12 || hud.sanityDistortion > 0.55)
+            ? 'animate-sanity-shake'
+            : ''
+        }`}
+        aria-label="Dunia 3D Arsip Kenanga"
       />
+
+      {/* Subtle L4D-style Center First-Person Crosshair */}
+      {hud.screen === 'PLAYING' && (
+        <div className="fixed inset-0 z-10 pointer-events-none flex items-center justify-center">
+          <div className="relative w-5 h-5 flex items-center justify-center opacity-70">
+            <span
+              className={`w-1 h-1 rounded-full ${
+                hud.ghostAlert === 'DIBURU'
+                  ? 'bg-[#ff4d5c]'
+                  : hud.flashlight === 'UV'
+                    ? 'bg-[#c596ff]'
+                    : 'bg-[#f4e8d3]'
+              }`}
+            />
+            <span className="absolute top-0 left-1/2 -translate-x-1/2 w-[1px] h-1.5 bg-[#f4e8d3]/45" />
+            <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[1px] h-1.5 bg-[#f4e8d3]/45" />
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 h-[1px] w-1.5 bg-[#f4e8d3]/45" />
+            <span className="absolute right-0 top-1/2 -translate-y-1/2 h-[1px] w-1.5 bg-[#f4e8d3]/45" />
+          </div>
+        </div>
+      )}
 
       {/* Subtle CRT Scanlines overlay (toggleable in Settings) */}
       {settings.scanlines && (
         <div className="scanlines fixed inset-0 z-10 pointer-events-none" />
       )}
 
-      {/* Sanity Atmospheric Vignette (Darkens & pulses as sanity drops) */}
+      {/* Sanity Atmospheric Vignette (Darkens & pulses crimson as sanity hits critical levels) */}
       {hud.screen === 'PLAYING' && (
         <div
-          className="fixed inset-0 z-10 pointer-events-none transition-opacity duration-300"
+          className={`fixed inset-0 z-10 pointer-events-none transition-opacity duration-200 ${
+            hud.sanity < 30 ? 'animate-crimson-pulse' : ''
+          }`}
           style={{
             background:
-              hud.sanity < 40
-                ? 'radial-gradient(circle at center, rgba(0,0,0,0) 28%, rgba(42,8,18,0.88) 100%)'
+              hud.sanity < 35
+                ? 'radial-gradient(circle at center, rgba(0,0,0,0) 20%, rgba(92,6,18,0.68) 68%, rgba(28,0,6,0.95) 100%)'
                 : 'radial-gradient(circle at center, rgba(0,0,0,0) 48%, rgba(5,4,10,0.68) 100%)',
-            opacity: Math.max(0.45, 1 - hud.sanity / 135),
+            opacity: Math.max(0.42, 1 - hud.sanity / 128),
           }}
         />
+      )}
+
+      {/* Intense Screen Glitch Tear Bars during critical sanity or jumpscare */}
+      {hud.screen === 'PLAYING' && (hud.sanityDistortion > 0.14 || hud.jumpscareAlpha > 0.04) && (
+        <div
+          className="fixed inset-0 z-[54] pointer-events-none overflow-hidden"
+          style={{ opacity: Math.min(1, Math.max(hud.sanityDistortion, hud.jumpscareAlpha)) }}
+          aria-hidden="true"
+        >
+          <div className="absolute top-[14%] inset-x-0 h-[3px] bg-[#ff263d]/75 animate-glitch-tear shadow-[0_0_12px_#ff182e]" />
+          <div className="absolute top-[31%] inset-x-0 h-[6px] bg-[#160205]/80 border-y border-[#ff3850]/80 animate-glitch-tear" />
+          <div className="absolute top-[49%] inset-x-0 h-[2px] bg-[#45f0ff]/45 animate-glitch-tear" />
+          <div className="absolute top-[68%] inset-x-0 h-[5px] bg-[#ff142c]/65 animate-glitch-tear shadow-[0_0_14px_#ff142c]" />
+          <div className="absolute top-[84%] inset-x-0 h-[3px] bg-[#ffccd2]/45 animate-glitch-tear" />
+        </div>
       )}
 
       {/* Archivist Ghost Proximity Cold Dread Vignette (Lantai 2) */}
@@ -315,30 +384,95 @@ export default function App() {
         </>
       )}
 
-      {/* Dynamic Jumpscare Flash Overlay (Easy & Normal modes) */}
+      {/* Dramatic Red Lightning Flash Overlay (strikes on jumpscare & critical sanity terror) */}
+      {(hud.redLightningAlpha > 0.05 || hud.jumpscareAlpha > 0.04) && (
+        <div
+          className="fixed inset-0 z-[57] pointer-events-none animate-red-lightning"
+          style={{
+            opacity: Math.min(1, Math.max(hud.redLightningAlpha, hud.jumpscareAlpha * 0.9)),
+            background:
+              'radial-gradient(circle at center, rgba(255,46,66,0.42) 0%, rgba(145,8,20,0.68) 65%, rgba(12,0,4,0.92) 100%)',
+          }}
+          aria-hidden="true"
+        >
+          <svg
+            viewBox="0 0 1200 700"
+            preserveAspectRatio="none"
+            className="w-full h-full"
+          >
+            {/* Primary Left-Center Jagged Red Lightning Bolt */}
+            <path
+              d="M210 0 L265 110 L195 160 L290 295 L220 355 L340 520 L285 570 L390 700"
+              fill="none"
+              stroke="#ff1a2f"
+              strokeWidth="14"
+              opacity="0.72"
+            />
+            <path
+              d="M210 0 L265 110 L195 160 L290 295 L220 355 L340 520 L285 570 L390 700"
+              fill="none"
+              stroke="#ffccd2"
+              strokeWidth="3.5"
+            />
+            {/* Branch off primary bolt */}
+            <path
+              d="M290 295 L385 335 L350 405 L445 470"
+              fill="none"
+              stroke="#ff2940"
+              strokeWidth="6"
+              opacity="0.82"
+            />
+            {/* Secondary Right Jagged Crimson Bolt */}
+            <path
+              d="M975 0 L915 125 L985 180 L860 325 L930 390 L805 565 L860 620 L785 700"
+              fill="none"
+              stroke="#ff1228"
+              strokeWidth="12"
+              opacity="0.76"
+            />
+            <path
+              d="M975 0 L915 125 L985 180 L860 325 L930 390 L805 565 L860 620 L785 700"
+              fill="none"
+              stroke="#ffe0e4"
+              strokeWidth="3"
+            />
+            {/* Horizontal sky-arc fracture */}
+            <path
+              d="M0 190 L165 215 L290 295 L480 250 L620 295 L860 325 L1060 280 L1200 315"
+              fill="none"
+              stroke="#ff263d"
+              strokeWidth="4"
+              opacity="0.55"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* Dynamic Spectral Jumpscare Silhouette Flash (pairs with 3D camera lunge) */}
       {hud.jumpscareAlpha > 0.04 && (
         <div
           className="fixed inset-0 z-[58] pointer-events-none flex items-center justify-center"
           style={{
-            opacity: Math.min(1, hud.jumpscareAlpha),
-            background:
-              'radial-gradient(circle at center, rgba(220,24,48,0.48) 0%, rgba(28,4,10,0.88) 68%, rgba(4,0,2,0.96) 100%)',
+            opacity: Math.min(0.92, hud.jumpscareAlpha),
           }}
+          aria-hidden="true"
         >
           <svg
             viewBox="0 0 120 120"
-            className="w-[min(56%,260px)] h-auto opacity-85"
-            aria-hidden="true"
+            className="w-[min(62%,320px)] h-auto drop-shadow-[0_0_28px_rgba(255,20,40,0.95)] animate-sanity-shake"
           >
             <path
-              d="M34 112 L38 38 Q60 10 82 38 L86 112 L72 98 L60 112 L48 98 Z"
-              fill="#0a0305"
-              stroke="#ff3d52"
-              strokeWidth="2"
+              d="M32 114 L36 34 Q60 6 84 34 L88 114 L72 96 L60 112 L48 96 Z"
+              fill="#070102"
+              stroke="#ff1f38"
+              strokeWidth="2.5"
+              opacity="0.72"
             />
-            <rect x="44" y="42" width="10" height="22" fill="#ff3d52" />
-            <rect x="66" y="42" width="10" height="22" fill="#ff3d52" />
-            <ellipse cx="60" cy="78" rx="9" ry="15" fill="#1b0308" stroke="#ff5c6e" strokeWidth="1.5" />
+            <rect x="43" y="40" width="11" height="24" fill="#ff243c" />
+            <rect x="66" y="40" width="11" height="24" fill="#ff243c" />
+            <rect x="46" y="46" width="5" height="8" fill="#ffe6ea" />
+            <rect x="69" y="46" width="5" height="8" fill="#ffe6ea" />
+            <ellipse cx="60" cy="80" rx="11" ry="18" fill="#140104" stroke="#ff3d52" strokeWidth="1.8" />
           </svg>
         </div>
       )}
@@ -350,6 +484,49 @@ export default function App() {
           <span className="font-pixel text-[10px] tracking-wider">CHECKPOINT LANTAI 2 TERSIMPAN</span>
         </div>
       )}
+
+      {/* 3-Second Faint (Pingsan) Blackout & Wake-Up Eyelid Animation */}
+      {hud.screen === 'PLAYING' && hud.faintPhase !== 'none' && (() => {
+        const isBlackout = hud.faintPhase === 'blackout';
+        const opacity = isBlackout
+          ? Math.min(1, hud.faintProgress * 2.2)
+          : Math.max(0, 1 - hud.faintProgress);
+        const lidHeight = isBlackout
+          ? Math.min(52, hud.faintProgress * 120)
+          : Math.max(0, (1 - hud.faintProgress) * 52);
+        return (
+          <div className="fixed inset-0 z-[59] pointer-events-none flex items-center justify-center">
+            <div
+              className="absolute inset-0 bg-[#050204] transition-opacity duration-75"
+              style={{ opacity: opacity * 0.96 }}
+            />
+            {/* Closing / opening upper & lower eyelids */}
+            <div
+              className="fixed inset-x-0 top-0 bg-black"
+              style={{ height: `${lidHeight}%` }}
+            />
+            <div
+              className="fixed inset-x-0 bottom-0 bg-black"
+              style={{ height: `${lidHeight}%` }}
+            />
+            {isBlackout && hud.faintProgress > 0.18 && (
+              <div className="relative z-10 text-center flex flex-col items-center gap-2 px-4 animate-story-fade">
+                <p className="font-pixel text-base sm:text-xl tracking-widest text-[#ff5468]">
+                  KAU PINGSAN
+                </p>
+                <p className="font-mono-hud text-xs text-[#ffd2d8]">
+                  KESEMPATAN TERSISA: {Math.max(0, hud.maxFaints - hud.faintCount)} / {hud.maxFaints}
+                </p>
+                <p className="text-[11px] text-[#aba0a8]">
+                  {hud.faintCount === 4
+                    ? 'Peringatan terakhir — pingsan sekali lagi berarti kewarasanmu diambil!'
+                    : 'Tersadar kembali dalam sekejap...'}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Drifting Low-Sanity Whispers */}
       {hud.screen === 'PLAYING' &&
@@ -409,8 +586,8 @@ export default function App() {
             </svg>
 
             <p className="text-xs sm:text-sm text-[#cfc5b8] leading-relaxed mb-5 max-w-md">
-              Selidiki kebakaran misterius di Panti Asuhan Kenanga. Gunakan senter UV, detektor EMF,
-              dan hubungkan setiap bukti sebelum kewarasanmu habis ditelan arwah.
+              Investigasi horor survival orang pertama 3D di Panti Asuhan Kenanga. Gunakan senter taktis,
+              lampu UV, kamera Polaroid, dan detektor EMF sebelum kegelapan menelan kewarasanmu.
             </p>
 
             {/* Difficulty / Tutorial Mode Selector */}
@@ -490,6 +667,14 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setShowLeaderboard(true)}
+                className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-[#a6f2d0] hover:text-white bg-[#122620] hover:bg-[#1a382f] border border-[#5cb58d] cursor-pointer transition-colors"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                Papan Peringkat
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowSettings(true)}
                 className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-[#c7d4d9] hover:text-white bg-[#14101a]/75 hover:bg-[#211a2b] border border-[#4a3c54] cursor-pointer transition-colors"
               >
@@ -499,7 +684,7 @@ export default function App() {
             </div>
 
             <p className="mt-4 text-[11px] text-[#a397a8] tracking-wide">
-              Orientasi Landskap · WASD / Joystick · E Periksa · F Senter UV · J Jurnal · H Hint
+              Klik/Geser Menoleh · WASD/Joystick · E Periksa · F Senter/UV · C Foto Polaroid · Space Flash UV · J Jurnal
             </p>
             {hud.bestTimeSeconds !== null && (
               <p className="mt-1.5 font-mono-hud text-[11px] text-[#c7a169]">
@@ -572,6 +757,23 @@ export default function App() {
                 })}
               </div>
             </div>
+
+            {/* Live Speedrun Timer & Faint Counter */}
+            {(settings.speedrunTimer || hud.faintCount > 0) && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2d2536] font-mono-hud text-[10px]">
+                {settings.speedrunTimer && (
+                  <span className="flex items-center gap-1 text-[#9be8c5]">
+                    <Timer className="w-3 h-3" />
+                    {formatSpeedrun(hud.elapsedMs)}
+                  </span>
+                )}
+                {hud.faintCount > 0 && (
+                  <span className={`font-pixel text-[9px] ${hud.faintCount >= 4 ? 'text-[#ff4d5c] animate-jitter' : 'text-[#f2c46d]'}`}>
+                    PINGSAN {hud.faintCount}/{hud.maxFaints}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Top-Center: Room Name & Ghost State */}
@@ -598,8 +800,24 @@ export default function App() {
               </span>
               <span className="text-[#6d6278]">·</span>
               <span className="text-[10px] text-[#c7a169] whitespace-nowrap">
-                {hud.difficulty === 'GHOST' ? 'Ghost' : hud.difficulty === 'EASY' ? 'Mudah' : 'Normal'}
+                {hud.difficulty === 'GHOST'
+                  ? 'Ghost'
+                  : hud.difficulty === 'EASY'
+                    ? 'Mudah'
+                    : hud.difficulty === 'NORMAL'
+                      ? 'Normal'
+                      : hud.difficulty === 'HARD'
+                        ? 'Sulit'
+                        : 'Nightmare'}
               </span>
+              {hud.polaroidScore > 0 && (
+                <>
+                  <span className="text-[#6d6278]">·</span>
+                  <span className="font-mono-hud text-[10px] text-[#87e0b6] whitespace-nowrap">
+                    SKOR {hud.polaroidScore}
+                  </span>
+                </>
+              )}
             </div>
             <p className="text-[10px] text-[#aba0b5] truncate max-w-[310px]">
               {hud.objectiveText}
@@ -626,6 +844,21 @@ export default function App() {
               <span className="font-mono-hud text-[10px] font-bold">
                 {hud.hintsRemaining < 0 ? '∞' : hud.hintsRemaining}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleChangeSettings({ ...settings, scanlines: !settings.scanlines })}
+              className={`flex items-center gap-1 h-9 px-2 border-2 text-[10px] font-pixel cursor-pointer transition-colors ${
+                settings.scanlines
+                  ? 'bg-[#2a1d36]/92 border-[#b48cff] text-[#efe0ff]'
+                  : 'bg-[#15111b]/90 hover:bg-[#261f30] border-[#594b63] text-[#c7d4d9]'
+              }`}
+              title={settings.scanlines ? 'Matikan Filter CRT (Tampilan Jernih)' : 'Aktifkan Filter CRT Retro'}
+              aria-label="Sakelar Filter CRT Scanlines"
+              aria-pressed={settings.scanlines}
+            >
+              <Monitor className={`w-3.5 h-3.5 ${settings.scanlines ? 'text-[#c9a8ff]' : 'text-[#87e0b6]'}`} />
+              <span className="hidden sm:inline">CRT</span>
             </button>
             <button
               type="button"
@@ -669,6 +902,46 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Compact Top-Right Corner Radar Minimap (unobtrusive, tracks player yaw & ghost proximity) */}
+      {hud.screen === 'PLAYING' && (() => {
+        const isF2 = hud.minimap.floor === 2;
+        const minX = isF2 ? 34 : 0;
+        const spanX = isF2 ? 18 : 35;
+        const spanY = 26;
+        const px = ((hud.minimap.px - minX) / spanX) * 86;
+        const py = (hud.minimap.py / spanY) * 58;
+        const gx = ((hud.minimap.ghostX - minX) / spanX) * 86;
+        const gy = (hud.minimap.ghostY / spanY) * 58;
+        const angleDeg = (-hud.minimap.yaw * 180) / Math.PI;
+        return (
+          <div className="fixed top-[58px] right-3 z-20 pointer-events-none hidden sm:flex flex-col items-end gap-0.5">
+            <div className="bg-[#0a0c0c]/88 border border-[#3a3c42] p-1 shadow-md">
+              <svg viewBox="0 0 86 58" className="w-[86px] h-[58px] block" aria-hidden="true">
+                <rect x="0" y="0" width="86" height="58" fill="#0d1110" />
+                <line x1="0" y1="29" x2="86" y2="29" stroke="#1f2c27" strokeWidth="0.6" />
+                <line x1="43" y1="0" x2="43" y2="58" stroke="#1f2c27" strokeWidth="0.6" />
+                {hud.emfActive && hud.minimap.ghostNear && (
+                  <circle
+                    cx={Math.max(4, Math.min(82, gx))}
+                    cy={Math.max(4, Math.min(54, gy))}
+                    r="4.2"
+                    fill="#ff2e45"
+                    opacity="0.82"
+                    className="animate-crimson-pulse"
+                  />
+                )}
+                <g transform={`translate(${Math.max(5, Math.min(81, px))}, ${Math.max(5, Math.min(53, py))}) rotate(${angleDeg})`}>
+                  <polygon points="0,-5 3.6,4 0,2 -3.6,4" fill="#87e0b6" stroke="#08120e" strokeWidth="0.6" />
+                </g>
+              </svg>
+            </div>
+            <span className="font-mono-hud text-[9px] text-[#9fb3ab] bg-[#0a0c0c]/80 px-1.5 py-0.5 border border-[#2c3330]">
+              LT.{hud.minimap.floor}{hud.polaroidScore > 0 ? ` · ${hud.polaroidScore}` : ''}
+            </span>
+          </div>
+        );
+      })()}
 
       {/* Compact Ghost Mode Tutorial Checklist */}
       {hud.screen === 'PLAYING' && hud.difficulty === 'GHOST' && (
@@ -769,6 +1042,7 @@ export default function App() {
           onOpenJournal={() => engineRef.current?.openJournal()}
           onUseItem={() => engineRef.current?.useQuickItem()}
           onStunFlash={() => engineRef.current?.triggerStunFlash()}
+          onTakePolaroid={() => engineRef.current?.takePolaroid()}
           landscapeRotated={stageSize.portrait}
         />
       )}
@@ -909,6 +1183,14 @@ export default function App() {
               <RotateCcw className="w-3.5 h-3.5" />
               Mulai Ulang
             </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.setScreen('TITLE')}
+              className="flex items-center justify-center gap-2 py-2 text-xs text-[#cfc5b8] bg-[#14101a] hover:bg-[#231c2e] border border-[#4a3e54] cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5" />
+              Kembali ke Menu Utama
+            </button>
           </div>
         </div>
       )}
@@ -943,13 +1225,24 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startGame()}
-              className="py-3 font-pixel text-xs bg-[#b87b39] hover:bg-[#cf8e46] border-2 border-[#f5cb90] text-[#140d08] cursor-pointer"
-            >
-              MAIN LAGI
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startGame()}
+                className="flex items-center justify-center gap-2 py-3 font-pixel text-xs bg-[#b87b39] hover:bg-[#cf8e46] border-2 border-[#f5cb90] text-[#140d08] cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                BERMAIN KEMBALI
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setScreen('TITLE')}
+                className="flex items-center justify-center gap-2 py-2.5 font-pixel text-[11px] bg-[#1a1521] hover:bg-[#282033] border-2 border-[#594b63] text-[#efe4d4] cursor-pointer"
+              >
+                <Home className="w-4 h-4 text-[#d9a05b]" />
+                KEMBALI KE MENU UTAMA
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -981,10 +1274,19 @@ export default function App() {
               )}
               <button
                 type="button"
-                onClick={handleStartGame}
-                className="py-3 font-pixel text-xs bg-[#a63747] hover:bg-[#c24255] border-2 border-[#ff9ea8] text-[#fff4f5] cursor-pointer"
+                onClick={() => engineRef.current?.startGame()}
+                className="flex items-center justify-center gap-2 py-3 font-pixel text-xs bg-[#a63747] hover:bg-[#c24255] border-2 border-[#ff9ea8] text-[#fff4f5] cursor-pointer"
               >
-                {hud.hasCheckpoint ? 'MULAI DARI AWAL' : 'COBA LAGI'}
+                <RotateCcw className="w-4 h-4" />
+                {hud.hasCheckpoint ? 'MULAI DARI AWAL' : 'BERMAIN KEMBALI'}
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setScreen('TITLE')}
+                className="flex items-center justify-center gap-2 py-2.5 font-pixel text-[11px] bg-[#1a1521] hover:bg-[#282033] border-2 border-[#594b63] text-[#efe4d4] cursor-pointer"
+              >
+                <Home className="w-4 h-4 text-[#d9a05b]" />
+                KEMBALI KE MENU UTAMA
               </button>
             </div>
           </div>
@@ -1015,6 +1317,176 @@ export default function App() {
       )}
 
       {/* =================================================================== */}
+      {/* 3D VICTORY ENDING STORY CUTSCENE                                    */}
+      {/* =================================================================== */}
+      {hud.screen === 'VICTORY_3D' && (() => {
+        const beats = [
+          {
+            title: 'BAB I · LINGKARAN CAHAYA TERAKHIR',
+            text: 'Ketiga relik — Liontin Perak, Kemenyan Putih, dan Buku Harian Asli — berpijar serentak di atas Altar Bawah Tanah. Cincin segel kuno mengurung arwah Penjaga Kenanga dalam pusaran emas dan biru fajar.',
+          },
+          {
+            title: 'BAB II · JERITAN YANG MEREDA',
+            text: 'Badai di luar jendela perlahan berhenti. Bayangan gelap yang selama 39 tahun menghantui lorong panti akhirnya retak, melepaskan gema tangisan anak-anak yang lama terkurung di dalam arsip.',
+          },
+          {
+            title: 'BAB III · KEADILAN UNTUK KENANGA',
+            text: 'Sebelum sirna menjadi abu cahaya, wujud asli sang arwah menunduk tenang — bukan lagi monster penuh amarah, melainkan jiwa yang akhirnya mendapat pengakuan atas kebakaran tahun 1987.',
+          },
+          {
+            title: 'EPILOG · FAJAR DI PANTI ASUHAN',
+            text: 'Rantai pintu utama terlepas dengan sendirinya. Cahaya matahari pertama menyentuh Serambi Utama, dan kasus Arsip Kenanga akhirnya resmi ditutup selamanya.',
+          },
+        ];
+        const current = beats[Math.min(beats.length - 1, hud.endingBeat)];
+        return (
+          <div className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#050809]/96 via-[#050809]/82 to-transparent flex flex-col items-center gap-3 text-center">
+            <div className="max-w-xl flex flex-col gap-1.5">
+              <p className="font-pixel text-[10px] tracking-[0.22em] text-[#87e0b6]">
+                {current.title}
+              </p>
+              <h2 className="font-pixel text-lg sm:text-xl text-[#ffd984]">
+                HANTU BERHASIL TERSEGEL
+              </h2>
+              <p className="text-xs sm:text-sm text-[#e6dfd5] leading-relaxed">
+                {current.text}
+              </p>
+              <div className="flex items-center justify-center gap-4 pt-1 font-mono-hud text-[11px] text-[#c7d9d0]">
+                <span>Waktu: {formatSpeedrun(hud.elapsedMs)}</span>
+                <span>Pingsan: {hud.faintCount}/{hud.maxFaints}</span>
+                <span>Bukti: {hud.cluesFound.length}/{Object.keys(CLUES).length}</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {beats.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => engineRef.current?.setEndingBeat(i)}
+                  className={`h-1.5 transition-all cursor-pointer ${
+                    i === hud.endingBeat ? 'w-7 bg-[#ffd984]' : 'w-2.5 bg-[#5c6466]'
+                  }`}
+                  aria-label={`Babak ${i + 1}`}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startGame()}
+                className="flex items-center gap-1.5 px-5 py-2.5 font-pixel text-[11px] bg-[#b87b39] hover:bg-[#cf8e46] border-2 border-[#f5cb90] text-[#140d08] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                BERMAIN KEMBALI
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLeaderboard(true)}
+                className="flex items-center gap-1.5 px-4 py-2.5 font-pixel text-[11px] bg-[#163327] hover:bg-[#1f4737] border-2 border-[#78d9ab] text-[#dcfff0] cursor-pointer"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                PAPAN PERINGKAT
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setScreen('TITLE')}
+                className="flex items-center gap-1.5 px-4 py-2.5 font-pixel text-[11px] bg-[#1a1521] hover:bg-[#282033] border-2 border-[#594b63] text-[#efe4d4] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5 text-[#d9a05b]" />
+                MENU UTAMA
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* =================================================================== */}
+      {/* 3D DEFEAT ENDING STORY CUTSCENE (5x Faints / Zero Sanity)           */}
+      {/* =================================================================== */}
+      {hud.screen === 'DEFEAT_3D' && (() => {
+        const beats = [
+          {
+            title: 'BAB I · TUBUH YANG TAK LAGI KUAT',
+            text: hud.gameOverReason || 'Setelah lima kali jatuh tak sadarkan diri, lantai dingin Panti Asuhan Kenanga terasa seperti dasar jurang tanpa akhir.',
+          },
+          {
+            title: 'BAB II · CAHAYA SENTER PADAM',
+            text: 'Baterai terakhir meletup redup. Di atasmu, sosok tinggi Penjaga Kenanga membungkuk perlahan, membuka rahangnya dalam kilatan petir merah.',
+          },
+          {
+            title: 'BAB III · KEWARASAN DIRENGGUT',
+            text: 'Butiran cahaya merah dan ungu mulai tertarik keluar dari pandanganmu — seluruh ingatan, keberanian, dan kewarasanmu dihisap ke dalam dada arwah tersebut.',
+          },
+          {
+            title: 'EPILOG · ARSIP BARU DITULIS',
+            text: 'Keesokan malamnya, sebuah nama baru muncul di Buku Tamu Serambi Utama. Investigasimu gagal — dan kini giliranmu yang menjaga lorong gelap Arsip Kenanga.',
+          },
+        ];
+        const current = beats[Math.min(beats.length - 1, hud.endingBeat)];
+        return (
+          <div className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#0b0204]/98 via-[#0b0204]/86 to-transparent flex flex-col items-center gap-3 text-center">
+            <div className="max-w-xl flex flex-col gap-1.5">
+              <p className="font-pixel text-[10px] tracking-[0.22em] text-[#ff7382]">
+                {current.title}
+              </p>
+              <h2 className="font-pixel text-lg sm:text-xl text-[#ff4d5c]">
+                KEWARASAN DIAMBIL ARWAH
+              </h2>
+              <p className="text-xs sm:text-sm text-[#f0d8db] leading-relaxed">
+                {current.text}
+              </p>
+              <div className="flex items-center justify-center gap-4 pt-1 font-mono-hud text-[11px] text-[#e0b8be]">
+                <span>Waktu: {formatSpeedrun(hud.elapsedMs)}</span>
+                <span>Pingsan: {hud.faintCount}/{hud.maxFaints}</span>
+                <span>Bukti: {hud.cluesFound.length}/{Object.keys(CLUES).length}</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {beats.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => engineRef.current?.setEndingBeat(i)}
+                  className={`h-1.5 transition-all cursor-pointer ${
+                    i === hud.endingBeat ? 'w-7 bg-[#ff4d5c]' : 'w-2.5 bg-[#5c363b]'
+                  }`}
+                  aria-label={`Babak ${i + 1}`}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {hud.hasCheckpoint && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.loadCheckpoint()}
+                  className="flex items-center gap-1.5 px-4 py-2.5 font-pixel text-[11px] bg-[#1f4d3a] hover:bg-[#2a664d] border-2 border-[#78d9ab] text-[#e6fff4] cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5 text-[#87e0b6]" />
+                  CHECKPOINT LT.2
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startGame()}
+                className="flex items-center gap-1.5 px-5 py-2.5 font-pixel text-[11px] bg-[#a63747] hover:bg-[#c24255] border-2 border-[#ff9ea8] text-[#fff4f5] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                BERMAIN KEMBALI
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setScreen('TITLE')}
+                className="flex items-center gap-1.5 px-4 py-2.5 font-pixel text-[11px] bg-[#1a1521] hover:bg-[#282033] border-2 border-[#594b63] text-[#efe4d4] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5 text-[#d9a05b]" />
+                MENU UTAMA
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* =================================================================== */}
       {/* ACHIEVEMENTS / TROPHY MODAL                                         */}
       {/* =================================================================== */}
       {showAchievements && (
@@ -1023,6 +1495,13 @@ export default function App() {
           onClose={() => setShowAchievements(false)}
           onPageFlip={() => engineRef.current?.playPageFlip()}
         />
+      )}
+
+      {/* =================================================================== */}
+      {/* SPEEDRUN LEADERBOARD MODAL                                          */}
+      {/* =================================================================== */}
+      {showLeaderboard && (
+        <LeaderboardModal onClose={() => setShowLeaderboard(false)} />
       )}
     </div>
   );

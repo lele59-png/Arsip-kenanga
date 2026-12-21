@@ -300,10 +300,62 @@
   animation: ink-reveal 780ms steps(24) forwards;
 }
 
+@keyframes red-lightning-flash {
+  0% { opacity: 0.96; filter: brightness(1.4) contrast(1.25); }
+  12% { opacity: 0.18; filter: brightness(0.9); }
+  22% { opacity: 1; filter: brightness(1.65) contrast(1.35); }
+  38% { opacity: 0.25; }
+  52% { opacity: 0.88; filter: brightness(1.35); }
+  75% { opacity: 0.12; }
+  100% { opacity: 0; }
+}
+
+@keyframes screen-glitch-tear {
+  0%, 100% { transform: translateX(0) skewX(0deg); opacity: 0.72; }
+  18% { transform: translateX(-14px) skewX(-6deg); opacity: 0.95; }
+  36% { transform: translateX(18px) skewX(5deg); opacity: 0.6; }
+  58% { transform: translateX(-9px) skewX(3deg); opacity: 0.92; }
+  79% { transform: translateX(11px) skewX(-4deg); opacity: 0.78; }
+}
+
+@keyframes sanity-shake-screen {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-2px, 1px); }
+  40% { transform: translate(2px, -2px); }
+  60% { transform: translate(-3px, -1px); }
+  80% { transform: translate(2px, 2px); }
+}
+
+@keyframes crimson-vein-pulse {
+  0%, 100% { opacity: 0.48; transform: scale(1); }
+  50% { opacity: 0.95; transform: scale(1.03); }
+}
+
+.animate-red-lightning {
+  animation: red-lightning-flash 0.55s steps(2) infinite;
+}
+
+.animate-glitch-tear {
+  animation: screen-glitch-tear 0.22s steps(2) infinite;
+}
+
+.animate-sanity-shake {
+  animation: sanity-shake-screen 0.16s linear infinite;
+}
+
+.animate-crimson-pulse {
+  animation: crimson-vein-pulse 1.15s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sanity-pulse,
   .animate-whisper,
   .animate-jitter,
+  .animate-glitch-pulse,
+  .animate-red-lightning,
+  .animate-glitch-tear,
+  .animate-sanity-shake,
+  .animate-crimson-pulse,
   .animate-rotate-phone,
   .animate-journal-in,
   .animate-journal-out,
