@@ -9,6 +9,7 @@ import {
   Map as MapIcon,
   Package,
   Search,
+  Skull,
   Sparkles,
   Volume2,
   X,
@@ -33,7 +34,60 @@ interface JournalModalProps {
   onStopAudio?: () => void;
 }
 
-type TabId = 'clues' | 'deduction' | 'archive' | 'gallery' | 'voice' | 'items' | 'map';
+type TabId = 'clues' | 'deduction' | 'archive' | 'bestiary' | 'gallery' | 'voice' | 'items' | 'map';
+
+interface BestiaryEntry {
+  id: string;
+  name: string;
+  subtitle: string;
+  originStory: string;
+  manifestation: string;
+  weakness: string;
+  threatLevel: 'RENDAH' | 'MENENGAH' | 'TINGGI' | 'MUTLAK';
+}
+
+const BESTIARY_ENTRIES: BestiaryEntry[] = [
+  {
+    id: 'penjaga',
+    name: 'Entitas Penjaga Kenanga',
+    subtitle: 'Arwah Kepala Panti & Penjaga Gerbang',
+    originStory:
+      'Ibu Ratna, kepala panti asuhan tahun 1987, memilih mengunci pintu dan memicu kebakaran demi menghentikan kebangkitan ritual kuno di bawah lantai. Namun jiwa penyesalannya terikat abadi pada lonceng jam bandul di serambi utama, menjadi entitas pertama yang menghadang setiap penyelidik.',
+    manifestation: 'Wujud wanita bergaun kelabu terbakar dengan tatapan mata hampa bernoda jelaga.',
+    weakness: 'Cahaya Ultraviolet [F] dan kilatan stuner [V] yang mengganggu konsentrasi spektralnya.',
+    threatLevel: 'TINGGI',
+  },
+  {
+    id: 'archivist',
+    name: 'Pengarsip Tanpa Wajah',
+    subtitle: 'Penunggu Bundel Dokumen Lantai 2',
+    originStory:
+      'Perawat yang bertugas mendata tujuh anak yang dihapus dari catatan resmi pada Juli 1987. Saat api membumihanguskan gedung, ia terjebak di ruang arsip lantai atas, berusaha melindungi bundel rahasia hingga wajahnya meleleh bersama tinta dokumen.',
+    manifestation: 'Sesosok tinggi berjas abu-abu dengan kepala tanpa wajah, dikelilingi lembaran kertas hampa melayang.',
+    weakness: 'Jarak dari cahaya lilin aman di ujung lorong lantai 2 dan semburan sinar UV.',
+    threatLevel: 'TINGGI',
+  },
+  {
+    id: 'shadow_child',
+    name: 'Gadis Bayangan Asrama',
+    subtitle: 'Gema Genggaman Kamar Nomor 4',
+    originStory:
+      'Salah satu dari tujuh anak asuh yang terkunci di kamar nomor empat pada malam tragedi. Ketakutan mereka saat mencakar gerbang besi sebelum fajar menjelma menjadi gema bayangan yang berputar di koridor barat.',
+    manifestation: 'Siluet anak kecil yang merangkak di dinding koridor dan meninggalkan noda air mata.',
+    weakness: 'Pil penenang [R] yang menjaga kewarasan pemain dan lampu senter normal.',
+    threatLevel: 'MENENGAH',
+  },
+  {
+    id: 'manifestation_ash',
+    name: 'Manifestasi Abu Ritual',
+    subtitle: 'Konsentrasi Akhir Altar Bawah Tanah',
+    originStory:
+      'Gabungan energi negatif dari ketujuh anak dan kepala panti yang berkumpul di ruang ritual bawah tanah. Menunggu tiga relik suci disatukan untuk diadili atau disegel.',
+    manifestation: 'Pusaran asap hitam beraroma belerang pekat di sekeliling altar batu tua.',
+    weakness: 'Kombinasi lengkap Liontin Perak, Kemenyan Putih, dan Buku Harian Asli di Altar Bawah Tanah.',
+    threatLevel: 'MUTLAK',
+  },
+];
 
 /**
  * Jagged scorched & charred aged-paper corners with subtle pulsing ember edges.
@@ -144,6 +198,7 @@ export function JournalModal({
   const [tab, setTab] = useState<TabId>('clues');
   const [selectedClueId, setSelectedClueId] = useState<string | null>(hud.cluesFound[0] ?? null);
   const [selectedArchiveId, setSelectedArchiveId] = useState<string>(ARCHIVE_DIARIES[0].id);
+  const [selectedBestiaryId, setSelectedBestiaryId] = useState<string>(BESTIARY_ENTRIES[0].id);
   const [mapFloor, setMapFloor] = useState<1 | 2>(hud.currentFloor);
   const [linkPick, setLinkPick] = useState<string[]>([]);
   const [linkMsg, setLinkMsg] = useState<{ ok: boolean; text: string; stampKey?: number } | null>(null);
@@ -277,6 +332,7 @@ export function JournalModal({
               label: hud.archiveUnlocked ? 'Catatan Arsip' : 'Arsip (Terkunci)',
               icon: hud.archiveUnlocked ? BookOpen : Lock,
             },
+            { id: 'bestiary' as TabId, label: 'Bestiary Arwah', icon: Skull },
             { id: 'gallery' as TabId, label: 'Galeri Arwah', icon: Ghost },
             { id: 'voice' as TabId, label: 'Arsip Suara', icon: Volume2 },
             { id: 'items' as TabId, label: 'Tas & Relik', icon: Package },
@@ -601,6 +657,67 @@ export function JournalModal({
                 })()}
               </div>
             ))}
+
+          {/* === TAB: BESTIARY ARWAH & SPECTRAL ORIGIN STORIES === */}
+          {tab === 'bestiary' && (
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4 h-full">
+              <div className="md:col-span-2 flex flex-col gap-2 overflow-y-auto pr-1">
+                {BESTIARY_ENTRIES.map((entry) => {
+                  const active = selectedBestiaryId === entry.id;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => {
+                        onPageFlip();
+                        setSelectedBestiaryId(entry.id);
+                      }}
+                      className={`text-left p-2.5 border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2b1e28] border-[#c89a4a]'
+                          : 'bg-[#15111a] border-[#382f42] hover:border-[#6b587a]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-[#a59ab0]">
+                        <span className="text-[#ffd984]">KODE ARWAH</span>
+                        <span className={entry.threatLevel === 'MUTLAK' ? 'text-[#e090ff]' : 'text-[#ff7585]'}>
+                          {entry.threatLevel}
+                        </span>
+                      </div>
+                      <div className="text-xs font-semibold text-[#f2e8da] mt-0.5">{entry.name}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(() => {
+                const cur = BESTIARY_ENTRIES.find((e) => e.id === selectedBestiaryId) ?? BESTIARY_ENTRIES[0];
+                return (
+                  <div
+                    key={cur.id}
+                    className="md:col-span-3 bg-[#17131b] border border-[#3c3242] p-4 flex flex-col gap-3.5 animate-page-slide overflow-y-auto"
+                  >
+                    <div>
+                      <span className="font-mono-hud text-[10px] text-[#c79e72]">{cur.subtitle}</span>
+                      <h3 className="font-pixel text-sm sm:text-base text-[#ffd984] mt-0.5">{cur.name}</h3>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11px] font-semibold text-[#f5a36c]">Kisah Asal-Usul Spektral:</span>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-[#e0d6cb]">{cur.originStory}</p>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11px] font-semibold text-[#8cd8e8]">Manifestasi Fisik:</span>
+                      <p className="text-xs text-[#c7d5de] leading-relaxed">{cur.manifestation}</p>
+                    </div>
+                    <div className="mt-auto pt-3 border-t border-[#382f3d] flex flex-col gap-1">
+                      <span className="text-[11px] font-semibold text-[#87e0b6]">Kelemahan & Cara Mengatasi:</span>
+                      <p className="text-xs text-[#b8adb8] leading-relaxed">{cur.weakness}</p>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
 
           {/* === TAB 4: PARANORMAL GALLERY === */}
           {tab === 'gallery' && <ParanormalGallery hud={hud} />}

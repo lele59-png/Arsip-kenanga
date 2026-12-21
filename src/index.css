@@ -104,6 +104,17 @@
   animation: jitter-text 2.2s steps(2) infinite;
 }
 
+@keyframes glitch-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; filter: drop-shadow(0 0 2px rgba(255, 77, 92, 0.6)); }
+  25% { transform: scale(1.04) translate(-1px, 1px); opacity: 0.72; filter: drop-shadow(0 0 6px rgba(255, 77, 92, 0.95)); }
+  50% { transform: scale(0.97) translate(1px, -1px); opacity: 0.92; filter: drop-shadow(0 0 5px rgba(255, 115, 38, 0.85)); }
+  75% { transform: scale(1.03) translate(-1px, -1px); opacity: 0.8; filter: drop-shadow(0 0 8px rgba(255, 77, 92, 1)); }
+}
+
+.animate-glitch-pulse {
+  animation: glitch-pulse 0.42s ease-in-out infinite;
+}
+
 @keyframes rotate-phone {
   0%, 20% { transform: rotate(0deg); }
   50%, 80% { transform: rotate(-90deg); }

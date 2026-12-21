@@ -10,7 +10,7 @@ export type GameScreen =
 
 export type FlashlightMode = 'OFF' | 'NORMAL' | 'UV';
 
-export type DifficultyMode = 'GHOST' | 'EASY' | 'NORMAL';
+export type DifficultyMode = 'GHOST' | 'EASY' | 'NORMAL' | 'HARD' | 'NIGHTMARE';
 
 export type StorySceneId =
   | 'intro'

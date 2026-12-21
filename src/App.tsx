@@ -9,9 +9,11 @@ import {
   RotateCcw,
   Save,
   Settings,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { AchievementsModal } from './components/AchievementsModal';
 import {
   CONTROL_STORAGE_KEY,
   ControlHUD,
@@ -95,6 +97,14 @@ const DIFFICULTY_META: Record<DifficultyMode, { label: string; desc: string }> =
     label: 'Normal',
     desc: 'Investigasi horor penuh · 2 Hint samar · Tanpa penunjuk arah otomatis.',
   },
+  HARD: {
+    label: 'Sulit (Hard)',
+    desc: 'Arwah agresif & cepat · Saniti cepat turun · 1 Hint samar · Tanpa ampun.',
+  },
+  NIGHTMARE: {
+    label: 'Nightmare (Ekstrem)',
+    desc: 'Kegelapan total · Arwah mengejar tanpa henti · Saniti kritis · Tanpa hint.',
+  },
 };
 
 function formatTime(sec: number): string {
@@ -130,6 +140,7 @@ export default function App() {
   const [storyStartsGame, setStoryStartsGame] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSavedSettings());
   const [showSettings, setShowSettings] = useState(false);
+  const [showAchievements, setShowAchievements] = useState(false);
 
   useEffect(() => {
     const syncOrientation = () => {
@@ -403,31 +414,35 @@ export default function App() {
             </p>
 
             {/* Difficulty / Tutorial Mode Selector */}
-            <div className="flex flex-col items-center gap-2 mb-5 w-full max-w-md">
-              <div className="flex items-center gap-1 p-1 bg-[#14101a]/90 border border-[#45394f]">
-                {(['GHOST', 'EASY', 'NORMAL'] as DifficultyMode[]).map((mode) => {
+            <div className="flex flex-col items-center gap-2 mb-5 w-full max-w-lg">
+              <div className="flex flex-wrap items-center justify-center gap-1 p-1 bg-[#14101a]/90 border border-[#45394f]">
+                {(['GHOST', 'EASY', 'NORMAL', 'HARD', 'NIGHTMARE'] as DifficultyMode[]).map((mode) => {
                   const active = hud.difficulty === mode;
                   return (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => engineRef.current?.setDifficulty(mode)}
-                      className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                         active
                           ? mode === 'GHOST'
                             ? 'bg-[#214536] text-[#c8ffea] border border-[#72d9ad]'
                             : mode === 'EASY'
                               ? 'bg-[#4f3a1c] text-[#ffe9bd] border border-[#e3b354]'
-                              : 'bg-[#4d1e27] text-[#ffdbe0] border border-[#e06573]'
+                              : mode === 'NORMAL'
+                                ? 'bg-[#4d1e27] text-[#ffdbe0] border border-[#e06573]'
+                                : mode === 'HARD'
+                                  ? 'bg-[#5c2319] text-[#ffc4bd] border border-[#ff6b5c]'
+                                  : 'bg-[#3d164d] text-[#f2ccff] border border-[#d275ff]'
                           : 'text-[#afa3ba] hover:text-[#ece6dc] border border-transparent'
                       }`}
                     >
-                      {DIFFICULTY_META[mode].label}
+                      {mode === 'GHOST' ? 'Ghost' : mode === 'EASY' ? 'Mudah' : mode === 'NORMAL' ? 'Normal' : mode === 'HARD' ? 'Sulit' : 'Nightmare'}
                     </button>
                   );
                 })}
               </div>
-              <p className="text-[11px] text-[#bdb0c4] min-h-[16px]">
+              <p className="text-[11px] text-[#bdb0c4] min-h-[16px] text-center">
                 {DIFFICULTY_META[hud.difficulty].desc}
               </p>
             </div>
@@ -456,7 +471,15 @@ export default function App() {
                 </button>
               )}
             </div>
-            <div className="mt-2.5 flex items-center gap-2">
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAchievements(true)}
+                className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-[#ffd984] hover:text-[#fff0b3] bg-[#292015] hover:bg-[#3d2f1f] border border-[#c89a4a] cursor-pointer transition-colors"
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                Pencapaian Paranormal
+              </button>
               <button
                 type="button"
                 onClick={handleReplayIntro}
@@ -495,16 +518,16 @@ export default function App() {
           {/* Top-Left: Sanity, Battery & EMF Cluster */}
           <div className="bg-[#0e0b12]/88 border-2 border-[#3c3345] px-3 py-2 flex flex-col gap-1.5 min-w-[152px] sm:min-w-[186px]">
             {/* Sanity Meter */}
-            <div className="flex flex-col gap-0.5">
+            <div className={`flex flex-col gap-0.5 ${hud.sanity < 25 ? 'animate-glitch-pulse' : ''}`}>
               <div className="flex items-center justify-between text-[10px] gap-2">
-                <span className={`font-pixel ${sanityMeta.color} ${hud.sanity < 20 ? 'animate-jitter' : ''}`}>
+                <span className={`font-pixel ${sanityMeta.color} ${hud.sanity < 25 ? 'animate-jitter text-[#ff4d5c]' : ''}`}>
                   SANITI · {sanityMeta.text}
                 </span>
                 <span className="font-mono-hud font-bold text-[#f2e8da]">{hud.sanity}%</span>
               </div>
-              <div className="w-full h-2 bg-[#1e1824] border border-[#3d3345] overflow-hidden">
+              <div className={`w-full h-2 bg-[#1e1824] border ${hud.sanity < 25 ? 'border-[#ff4d5c]' : 'border-[#3d3345]'} overflow-hidden`}>
                 <div
-                  className={`h-full transition-all duration-150 ${sanityMeta.bar}`}
+                  className={`h-full transition-all duration-150 ${hud.sanity < 25 ? 'bg-[#ff4d5c]' : sanityMeta.bar}`}
                   style={{ width: `${hud.sanity}%` }}
                 />
               </div>
@@ -512,14 +535,16 @@ export default function App() {
 
             {/* Battery + EMF Row */}
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="flex-1 flex flex-col gap-0.5">
+              <div className={`flex-1 flex flex-col gap-0.5 ${hud.battery < 20 ? 'animate-glitch-pulse' : ''}`}>
                 <div className="flex items-center justify-between text-[9px] text-[#bcb2c7]">
-                  <span>{hud.flashlight === 'UV' ? 'UV' : hud.flashlight === 'NORMAL' ? 'SENTER' : 'MATI'}</span>
+                  <span className={hud.battery < 20 ? 'text-[#ff7326] font-bold' : ''}>
+                    {hud.flashlight === 'UV' ? 'UV' : hud.flashlight === 'NORMAL' ? 'SENTER' : 'MATI'}
+                  </span>
                   <span className="font-mono-hud">{hud.battery}%</span>
                 </div>
-                <div className="w-full h-1.5 bg-[#1e1824] border border-[#3d3345]">
+                <div className={`w-full h-1.5 bg-[#1e1824] border ${hud.battery < 20 ? 'border-[#ff7326]' : 'border-[#3d3345]'}`}>
                   <div
-                    className={`h-full ${hud.flashlight === 'UV' ? 'bg-[#a978ff]' : 'bg-[#e3b354]'}`}
+                    className={`h-full ${hud.battery < 20 ? 'bg-[#ff7326]' : hud.flashlight === 'UV' ? 'bg-[#a978ff]' : 'bg-[#e3b354]'}`}
                     style={{ width: `${hud.battery}%` }}
                   />
                 </div>
@@ -800,8 +825,8 @@ export default function App() {
               {hud.roomName} · {hud.cluesFound.length}/{Object.keys(CLUES).length} Bukti · {formatTime(hud.elapsedSeconds)}
             </p>
             {/* Switch difficulty on the fly */}
-            <div className="flex items-center justify-center gap-1 py-1">
-              {(['GHOST', 'EASY', 'NORMAL'] as DifficultyMode[]).map((mode) => {
+            <div className="flex flex-wrap items-center justify-center gap-1 py-1">
+              {(['GHOST', 'EASY', 'NORMAL', 'HARD', 'NIGHTMARE'] as DifficultyMode[]).map((mode) => {
                 const active = hud.difficulty === mode;
                 return (
                   <button
@@ -814,7 +839,7 @@ export default function App() {
                         : 'bg-[#17131c] border-[#3d3347] text-[#a398ad]'
                     }`}
                   >
-                    {mode === 'GHOST' ? 'Ghost' : mode === 'EASY' ? 'Mudah' : 'Normal'}
+                    {mode === 'GHOST' ? 'Ghost' : mode === 'EASY' ? 'Mudah' : mode === 'NORMAL' ? 'Normal' : mode === 'HARD' ? 'Sulit' : 'Nightmare'}
                   </button>
                 );
               })}
@@ -826,6 +851,14 @@ export default function App() {
             >
               <Play className="w-4 h-4" />
               Lanjutkan
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAchievements(true)}
+              className="flex items-center justify-center gap-2 py-2.5 text-xs font-medium pixel-btn bg-[#292015] hover:bg-[#3d2f1f] border-[#c89a4a] text-[#ffd984] cursor-pointer"
+            >
+              <Trophy className="w-4 h-4" />
+              Pencapaian Paranormal
             </button>
             <button
               type="button"
@@ -913,7 +946,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => engineRef.current?.startGame()}
-              className="py-3 font-pixel text-xs bg-[#b87b39] hover:bg-[#cf8e46] border-2 border-[#f2c485] text-[#140d08] cursor-pointer"
+              className="py-3 font-pixel text-xs bg-[#b87b39] hover:bg-[#cf8e46] border-2 border-[#f5cb90] text-[#140d08] cursor-pointer"
             >
               MAIN LAGI
             </button>
@@ -978,6 +1011,17 @@ export default function App() {
           currentFps={hud.fps}
           onChange={handleChangeSettings}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {/* =================================================================== */}
+      {/* ACHIEVEMENTS / TROPHY MODAL                                         */}
+      {/* =================================================================== */}
+      {showAchievements && (
+        <AchievementsModal
+          hud={hud}
+          onClose={() => setShowAchievements(false)}
+          onPageFlip={() => engineRef.current?.playPageFlip()}
         />
       )}
     </div>
