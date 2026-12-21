@@ -97,13 +97,13 @@ jobs:
           sed -i -E "s/versionName \"[^\"]*\"/versionName \"$VERSION_NAME\"/" android/app/build.gradle
           grep -E "versionCode|versionName" android/app/build.gradle
 
-      - name: Build APK (unsigned)
+      - name: Build APK (debug, boleh dipasang)
         working-directory: android
         run: |
           chmod +x gradlew
           OK=0
           for i in 1 2 3 4 5; do
-            if ./gradlew assembleRelease --no-daemon; then
+            if ./gradlew assembleDebug --no-daemon; then
               OK=1
               break
             fi
@@ -112,10 +112,10 @@ jobs:
           done
           [ "$OK" = "1" ] || { echo "Build gagal selepas 5 percubaan."; exit 1; }
 
-      - name: Salin APK (belum ditandatangani)
+      - name: Salin APK debug
         run: |
-          UNSIGNED=$(ls android/app/build/outputs/apk/release/*-unsigned.apk | head -1)
-          cp "$UNSIGNED" "$APK_NAME"
+          APK_SRC=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          cp "$APK_SRC" "$APK_NAME"
           ls -l "$APK_NAME"
 
       - name: Upload artifact APK
