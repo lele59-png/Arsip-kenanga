@@ -4,6 +4,8 @@ import {
   Film,
   Home,
   Lightbulb,
+  Maximize2,
+  Minimize2,
   Monitor,
   Move,
   Pause,
@@ -151,15 +153,17 @@ export default function App() {
   const engineRef = useRef<ArsipKenangaEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [layout, setLayout] = useState<ControlLayoutMap>(() => loadSavedLayout());
-  const [stageSize, setStageSize] = useState<{ w: number; h: number; portrait: boolean }>(() => {
-    if (typeof window === 'undefined') return { w: 1280, h: 720, portrait: false };
-    const portrait = window.innerHeight > window.innerWidth;
+  const [stageSize, setStageSize] = useState<{ w: number; h: number; isPortrait: boolean }>(() => {
+    if (typeof window === 'undefined') return { w: 1280, h: 720, isPortrait: false };
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
     return {
-      w: portrait ? window.innerHeight : window.innerWidth,
-      h: portrait ? window.innerWidth : window.innerHeight,
-      portrait,
+      w: winW,
+      h: winH,
+      isPortrait: winH > winW,
     };
   });
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [showTutorialCard, setShowTutorialCard] = useState(true);
   const [activeStory, setActiveStory] = useState<StorySceneId | null>(null);
   const [introPlayed, setIntroPlayed] = useState(false);
@@ -170,19 +174,78 @@ export default function App() {
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    try {
+      if (!document.fullscreenElement) {
+        const root = document.documentElement as unknown as {
+          requestFullscreen?: () => Promise<void>;
+          webkitRequestFullscreen?: () => Promise<void>;
+        };
+        if (root.requestFullscreen) {
+          root.requestFullscreen().catch(() => {});
+        } else if (root.webkitRequestFullscreen) {
+          root.webkitRequestFullscreen().catch(() => {});
+        }
+      } else {
+        if (document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
     const syncOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth;
+      const winW = window.innerWidth;
+      const winH = window.innerHeight;
       setStageSize({
-        w: portrait ? window.innerHeight : window.innerWidth,
-        h: portrait ? window.innerWidth : window.innerHeight,
-        portrait,
+        w: winW,
+        h: winH,
+        isPortrait: winH > winW,
+      });
+      requestAnimationFrame(() => {
+        engineRef.current?.resize();
       });
     };
+
+    syncOrientation();
+
     window.addEventListener('resize', syncOrientation);
     window.addEventListener('orientationchange', syncOrientation);
+    window.visualViewport?.addEventListener('resize', syncOrientation);
+    window.visualViewport?.addEventListener('scroll', syncOrientation);
+
+    const container = canvasRef.current?.parentElement;
+    let ro: ResizeObserver | null = null;
+    if (container && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        engineRef.current?.resize();
+      });
+      ro.observe(container);
+    }
+
+    const t1 = setTimeout(syncOrientation, 100);
+    const t2 = setTimeout(syncOrientation, 350);
+    const t3 = setTimeout(syncOrientation, 600);
+
     return () => {
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', syncOrientation);
+      window.visualViewport?.removeEventListener('resize', syncOrientation);
+      window.visualViewport?.removeEventListener('scroll', syncOrientation);
+      ro?.disconnect();
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
     };
   }, []);
 
@@ -280,27 +343,11 @@ export default function App() {
   const showControls = hud.screen === 'PLAYING' || hud.screen === 'LAYOUT_EDIT';
 
   return (
-    <div
-      className={
-        stageSize.portrait
-          ? 'fixed top-1/2 left-1/2 overflow-hidden bg-[#07060a] text-[#ece6dc]'
-          : 'fixed inset-0 w-full h-full overflow-hidden bg-[#07060a] text-[#ece6dc]'
-      }
-      style={
-        stageSize.portrait
-          ? {
-              width: `${stageSize.w}px`,
-              height: `${stageSize.h}px`,
-              transform: 'translate(-50%, -50%) rotate(90deg)',
-              transformOrigin: 'center center',
-            }
-          : undefined
-      }
-    >
+    <div className="game-viewport text-[#ece6dc]">
       {/* Isolated Full-Viewport 3D WebGL Canvas */}
       <canvas
         ref={canvasRef}
-        className={`block w-full h-full ${hud.screen === 'PLAYING' ? 'cursor-crosshair' : ''} ${
+        className={`absolute inset-0 block w-full h-full ${hud.screen === 'PLAYING' ? 'cursor-crosshair' : ''} ${
           hud.screen === 'PLAYING' && (hud.jumpscareAlpha > 0.12 || hud.sanityDistortion > 0.55)
             ? 'animate-sanity-shake'
             : ''
@@ -546,7 +593,15 @@ export default function App() {
       {/* TITLE SCREEN — Live-world foyer backdrop + SVG lockup + Start CTA   */}
       {/* =================================================================== */}
       {hud.screen === 'TITLE' && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center p-6 bg-gradient-to-b from-[#07060a]/75 via-[#07060a]/35 to-[#07060a]/88">
+        <div
+          className="fixed inset-0 z-40 flex flex-col items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-[#07060a]/75 via-[#07060a]/35 to-[#07060a]/88 overflow-y-auto"
+          style={{
+            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
+            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
+            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
+            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
+          }}
+        >
           <div className="flex flex-col items-center text-center max-w-xl">
             <p className="text-xs tracking-[0.22em] text-[#cfa775] font-medium mb-3">
               Investigasi Paranormal · Panti Asuhan 1987
@@ -681,6 +736,15 @@ export default function App() {
                 <Settings className="w-3.5 h-3.5 text-[#87e0b6]" />
                 Grafik & {settings.targetFps} FPS
               </button>
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-[#87e0b6] hover:text-white bg-[#10241b]/80 hover:bg-[#183628] border border-[#5cb58d] cursor-pointer transition-colors"
+                title="Aktifkan Layar Penuh"
+              >
+                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                {isFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}
+              </button>
             </div>
 
             <p className="mt-4 text-[11px] text-[#a397a8] tracking-wide">
@@ -699,7 +763,14 @@ export default function App() {
       {/* ACTIVE PLAY PERIMETER HUD (Low-occlusion, zero backdrop-blur)       */}
       {/* =================================================================== */}
       {hud.screen === 'PLAYING' && (
-        <div className="fixed inset-x-0 top-0 z-25 pointer-events-none px-3 pt-3 flex items-start justify-between gap-2">
+        <div
+          className="fixed inset-x-0 top-0 z-25 pointer-events-none px-3 pt-3 flex items-start justify-between gap-2"
+          style={{
+            paddingTop: 'max(12px, env(safe-area-inset-top, 12px))',
+            paddingLeft: 'max(12px, env(safe-area-inset-left, 12px))',
+            paddingRight: 'max(12px, env(safe-area-inset-right, 12px))',
+          }}
+        >
           {/* Top-Left: Sanity, Battery & EMF Cluster */}
           <div className="bg-[#0e0b12]/88 border-2 border-[#3c3345] px-3 py-2 flex flex-col gap-1.5 min-w-[152px] sm:min-w-[186px]">
             {/* Sanity Meter */}
@@ -885,6 +956,15 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={toggleFullscreen}
+              className="w-9 h-9 flex items-center justify-center bg-[#15111b]/90 hover:bg-[#261f30] border-2 border-[#594b63] text-[#ede3d5] cursor-pointer"
+              title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh Edge-to-Edge'}
+              aria-label="Layar Penuh"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#87e0b6]" /> : <Maximize2 className="w-4 h-4 text-[#87e0b6]" />}
+            </button>
+            <button
+              type="button"
               onClick={() => engineRef.current?.toggleMute()}
               className="w-9 h-9 flex items-center justify-center bg-[#15111b]/90 hover:bg-[#261f30] border-2 border-[#594b63] text-[#ede3d5] cursor-pointer"
               aria-label={hud.muted ? 'Nyalakan Suara' : 'Matikan Suara'}
@@ -1043,7 +1123,7 @@ export default function App() {
           onUseItem={() => engineRef.current?.useQuickItem()}
           onStunFlash={() => engineRef.current?.triggerStunFlash()}
           onTakePolaroid={() => engineRef.current?.takePolaroid()}
-          landscapeRotated={stageSize.portrait}
+          isPortrait={stageSize.isPortrait}
         />
       )}
 
@@ -1092,7 +1172,15 @@ export default function App() {
       {/* PAUSE MODAL                                                         */}
       {/* =================================================================== */}
       {hud.screen === 'PAUSED' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 overflow-y-auto"
+          style={{
+            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
+            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
+            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
+            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
+          }}
+        >
           <div className="w-full max-w-sm pixel-panel p-6 flex flex-col gap-3 text-center">
             <h2 className="font-pixel text-lg text-[#f0cfa0]">JEDA INVESTIGASI</h2>
             <p className="text-xs text-[#aba0b5]">
@@ -1141,6 +1229,14 @@ export default function App() {
             >
               <Settings className="w-4 h-4 text-[#87e0b6]" />
               Pengaturan Grafik & FPS ({settings.targetFps})
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="flex items-center justify-center gap-2 py-2.5 text-xs font-medium pixel-btn bg-[#132b21] hover:bg-[#1a382b] border-[#5cb58d] text-[#e0fff2] cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#87e0b6]" /> : <Maximize2 className="w-4 h-4 text-[#87e0b6]" />}
+              {isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh (Edge-to-Edge)'}
             </button>
             <button
               type="button"
@@ -1199,7 +1295,15 @@ export default function App() {
       {/* VICTORY MODAL                                                       */}
       {/* =================================================================== */}
       {hud.screen === 'VICTORY' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/82">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/82 overflow-y-auto"
+          style={{
+            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
+            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
+            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
+            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
+          }}
+        >
           <div className="w-full max-w-md pixel-panel-warm p-6 text-center flex flex-col gap-4">
             <p className="text-[11px] tracking-[0.2em] text-[#87e0b6]">KASUS SELESAI</p>
             <h2 className="font-pixel text-xl text-[#ffd984]">ARWAH TERSEGEL</h2>
@@ -1251,7 +1355,15 @@ export default function App() {
       {/* GAME OVER MODAL                                                     */}
       {/* =================================================================== */}
       {hud.screen === 'GAME_OVER' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d0407]/88">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d0407]/88 overflow-y-auto"
+          style={{
+            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
+            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
+            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
+            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
+          }}
+        >
           <div className="w-full max-w-md pixel-panel p-6 border-[#8c2d3a] text-center flex flex-col gap-4">
             <h2 className="font-pixel text-xl text-[#ff6473]">INVESTIGASI GAGAL</h2>
             <p className="text-xs sm:text-sm text-[#e0cfd2] leading-relaxed">
@@ -1340,7 +1452,14 @@ export default function App() {
         ];
         const current = beats[Math.min(beats.length - 1, hud.endingBeat)];
         return (
-          <div className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#050809]/96 via-[#050809]/82 to-transparent flex flex-col items-center gap-3 text-center">
+          <div
+            className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#050809]/96 via-[#050809]/82 to-transparent flex flex-col items-center gap-3 text-center"
+            style={{
+              paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
+              paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
+              paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
+            }}
+          >
             <div className="max-w-xl flex flex-col gap-1.5">
               <p className="font-pixel text-[10px] tracking-[0.22em] text-[#87e0b6]">
                 {current.title}
@@ -1424,7 +1543,14 @@ export default function App() {
         ];
         const current = beats[Math.min(beats.length - 1, hud.endingBeat)];
         return (
-          <div className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#0b0204]/98 via-[#0b0204]/86 to-transparent flex flex-col items-center gap-3 text-center">
+          <div
+            className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#0b0204]/98 via-[#0b0204]/86 to-transparent flex flex-col items-center gap-3 text-center"
+            style={{
+              paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
+              paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
+              paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
+            }}
+          >
             <div className="max-w-xl flex flex-col gap-1.5">
               <p className="font-pixel text-[10px] tracking-[0.22em] text-[#ff7382]">
                 {current.title}

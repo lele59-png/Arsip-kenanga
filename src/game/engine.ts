@@ -1034,10 +1034,20 @@ export class ArsipKenangaEngine {
     e.preventDefault();
   };
 
+  private onOrientationChange = () => {
+    setTimeout(this.resize, 50);
+    setTimeout(this.resize, 200);
+    setTimeout(this.resize, 500);
+  };
+
   private bindEvents(): void {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('resize', this.resize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this.resize);
+    }
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -1053,6 +1063,10 @@ export class ArsipKenangaEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('resize', this.resize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this.resize);
+    }
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
@@ -1080,10 +1094,44 @@ export class ArsipKenangaEngine {
 
   public resize = (): void => {
     const parent = this.canvas.parentElement;
-    const w = Math.max(320, parent ? parent.clientWidth : window.innerWidth);
-    const h = Math.max(240, parent ? parent.clientHeight : window.innerHeight);
-    this.camera.aspect = w / h;
+    const rect = parent ? parent.getBoundingClientRect() : null;
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+
+    // Use full actual layout pixel dimensions of the parent or viewport
+    const w = Math.max(
+      320,
+      Math.round(
+        (parent && parent.clientWidth > 0 ? parent.clientWidth : 0) ||
+        (rect && rect.width > 0 ? rect.width : 0) ||
+        (vv ? vv.width : 0) ||
+        (typeof window !== 'undefined' ? window.innerWidth : 1280)
+      )
+    );
+    const h = Math.max(
+      240,
+      Math.round(
+        (parent && parent.clientHeight > 0 ? parent.clientHeight : 0) ||
+        (rect && rect.height > 0 ? rect.height : 0) ||
+        (vv ? vv.height : 0) ||
+        (typeof window !== 'undefined' ? window.innerHeight : 720)
+      )
+    );
+
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+
+    // Hor+ adaptive Field of View: maintains wide immersive vision in both portrait and landscape
+    if (aspect < 1.0) {
+      // Portrait mode (phone held vertically)
+      const targetHFov = (74 * Math.PI) / 180;
+      const vFov = 2 * Math.atan(Math.tan(targetHFov / 2) / aspect);
+      this.camera.fov = Math.min(96, Math.max(68, (vFov * 180) / Math.PI));
+    } else {
+      // Landscape mode (phone held horizontally or PC/tablet)
+      this.camera.fov = 72;
+    }
     this.camera.updateProjectionMatrix();
+
     const capDpr = this.isSoftwareGl
       ? 1
       : this.settings.graphicsPreset === 'ULTRA'
@@ -1091,7 +1139,10 @@ export class ArsipKenangaEngine {
         : this.settings.graphicsPreset === 'HIGH'
           ? 1.25
           : 1.0;
-    const dpr = Math.min(capDpr, (window.devicePixelRatio || 1) * Math.min(1.15, Math.max(0.65, this.settings.renderScale)));
+    const dpr = Math.min(
+      capDpr,
+      (window.devicePixelRatio || 1) * Math.min(1.15, Math.max(0.65, this.settings.renderScale)),
+    );
     this.renderer.setPixelRatio(Math.max(0.65, dpr));
     this.renderer.setSize(w, h, false);
     this.composer?.setSize(w, h);

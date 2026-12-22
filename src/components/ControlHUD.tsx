@@ -93,7 +93,7 @@ interface ControlHUDProps {
   onUseItem: () => void;
   onStunFlash: () => void;
   onTakePolaroid: () => void;
-  landscapeRotated?: boolean;
+  isPortrait?: boolean;
 }
 
 export function ControlHUD({
@@ -111,7 +111,6 @@ export function ControlHUD({
   onUseItem,
   onStunFlash,
   onTakePolaroid,
-  landscapeRotated = false,
 }: ControlHUDProps) {
   const [selectedId, setSelectedId] = useState<ControlId>('joystick');
   const [knob, setKnob] = useState({ x: 0, y: 0 });
@@ -121,19 +120,13 @@ export function ControlHUD({
   const dragState = useRef<{ id: ControlId; pointerId: number } | null>(null);
 
   const toLocalPoint = (clientX: number, clientY: number) => {
-    if (landscapeRotated) {
-      return {
-        x: clientY,
-        y: window.innerWidth - clientX,
-        stageW: window.innerHeight,
-        stageH: window.innerWidth,
-      };
-    }
+    const sw = window.innerWidth || (window.visualViewport?.width ?? 1280);
+    const sh = window.innerHeight || (window.visualViewport?.height ?? 720);
     return {
       x: clientX,
       y: clientY,
-      stageW: window.innerWidth,
-      stageH: window.innerHeight,
+      stageW: sw,
+      stageH: sh,
     };
   };
 
@@ -230,9 +223,9 @@ export function ControlHUD({
   };
 
   const wrapStyle = (cfg: ControlItemConfig): React.CSSProperties => ({
-    position: 'fixed',
-    left: `${cfg.xPct}%`,
-    top: `${cfg.yPct}%`,
+    position: 'absolute',
+    left: `clamp(36px, ${cfg.xPct}%, calc(100% - 36px))`,
+    top: `clamp(36px, ${cfg.yPct}%, calc(100% - 36px))`,
     transform: `translate(-50%, -50%) scale(${cfg.scale})`,
     opacity: editing ? Math.max(0.85, cfg.opacity) : cfg.opacity,
     zIndex: editing ? 60 : 30,

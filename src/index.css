@@ -5,11 +5,18 @@
   body,
   #root {
     width: 100%;
+    width: 100vw;
+    width: 100dvw;
     height: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: -webkit-fill-available;
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #09080c;
+    position: fixed;
+    inset: 0;
+    background-color: #07060a;
     color: #ece8df;
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     touch-action: none;
@@ -17,6 +24,26 @@
     -webkit-user-select: none;
     user-select: none;
   }
+}
+
+/* Full Edge-to-Edge Responsive Viewport for All Phones, Android, Tablets, and Monitors */
+.game-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  width: 100vw;
+  width: 100dvw;
+  height: 100%;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #07060a;
+  touch-action: none;
 }
 
 .font-pixel {

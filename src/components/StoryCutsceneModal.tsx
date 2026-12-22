@@ -374,8 +374,8 @@ export function StoryCutsceneModal({
   const isLast = step + 1 >= slides.length;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#050408]/94 animate-backdrop-in">
-      <div className="w-full max-w-xl pixel-panel-warm p-4 sm:p-5 flex flex-col gap-3.5 text-[#ece6dc] animate-story-fade">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-[#050408]/94 animate-backdrop-in">
+      <div className="w-full max-w-xl max-h-[94%] overflow-y-auto pixel-panel-warm p-4 sm:p-5 flex flex-col gap-3 text-[#ece6dc] animate-story-fade">
         <div className="flex items-center justify-between gap-2">
           <span className="font-mono-hud text-[10px] tracking-[0.18em] text-[#cfa775]">
             {current.badge}
