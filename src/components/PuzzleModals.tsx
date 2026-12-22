@@ -31,7 +31,7 @@ export function PuzzleModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/75 animate-backdrop-in">
+    <div className="absolute inset-0 z-50 flex items-center justify-center p-3 bg-black/75 animate-backdrop-in safe-p-screen">
       <div className="relative w-full max-w-lg max-h-[92%] overflow-y-auto pixel-panel-warm p-5 text-[#ece6dc] animate-journal-in">
         <button
           type="button"

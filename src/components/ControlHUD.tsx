@@ -93,7 +93,9 @@ interface ControlHUDProps {
   onUseItem: () => void;
   onStunFlash: () => void;
   onTakePolaroid: () => void;
-  isPortrait?: boolean;
+  landscapeRotated?: boolean;
+  stageW?: number;
+  stageH?: number;
 }
 
 export function ControlHUD({
@@ -111,22 +113,46 @@ export function ControlHUD({
   onUseItem,
   onStunFlash,
   onTakePolaroid,
+  landscapeRotated = false,
+  stageW,
+  stageH,
 }: ControlHUDProps) {
   const [selectedId, setSelectedId] = useState<ControlId>('joystick');
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const joyPointerId = useRef<number | null>(null);
   const joyCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-
   const dragState = useRef<{ id: ControlId; pointerId: number } | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const toLocalPoint = (clientX: number, clientY: number) => {
-    const sw = window.innerWidth || (window.visualViewport?.width ?? 1280);
-    const sh = window.innerHeight || (window.visualViewport?.height ?? 720);
+    const stageEl = rootRef.current?.parentElement ?? null;
+    const shellEl = stageEl?.parentElement ?? null;
+    const shellRect = shellEl?.getBoundingClientRect();
+    const sw = shellRect && shellRect.width > 0 ? shellRect.width : window.innerWidth || 1280;
+    const sh = shellRect && shellRect.height > 0 ? shellRect.height : window.innerHeight || 720;
+    const ox = shellRect ? shellRect.left : 0;
+    const oy = shellRect ? shellRect.top : 0;
+    const localW = stageW && stageW > 0 ? stageW : landscapeRotated ? sh : sw;
+    const localH = stageH && stageH > 0 ? stageH : landscapeRotated ? sw : sh;
+    const px = clientX - ox;
+    const py = clientY - oy;
+
+    if (landscapeRotated) {
+      const cx = px - sw / 2;
+      const cy = py - sh / 2;
+      return {
+        x: cy + localW / 2,
+        y: -cx + localH / 2,
+        stageW: localW,
+        stageH: localH,
+      };
+    }
+
     return {
-      x: clientX,
-      y: clientY,
-      stageW: sw,
-      stageH: sh,
+      x: px + (localW - sw) / 2,
+      y: py + (localH - sh) / 2,
+      stageW: localW,
+      stageH: localH,
     };
   };
 
@@ -230,6 +256,7 @@ export function ControlHUD({
     opacity: editing ? Math.max(0.85, cfg.opacity) : cfg.opacity,
     zIndex: editing ? 60 : 30,
     touchAction: 'none',
+    pointerEvents: 'auto',
   });
 
   const selectedCfg = layout[selectedId];
@@ -244,11 +271,11 @@ export function ControlHUD({
       : '';
 
   return (
-    <>
+    <div ref={rootRef} className="absolute inset-0 pointer-events-none">
       {/* Subtle snap grid during Layout Editor Mode */}
       {editing && (
         <div
-          className="fixed inset-0 z-50 pointer-events-none"
+          className="absolute inset-0 z-50 pointer-events-none"
           style={{
             backgroundColor: 'rgba(6, 5, 10, 0.56)',
             backgroundImage:
@@ -260,7 +287,7 @@ export function ControlHUD({
 
       {/* Editor Floating Toolbar */}
       {editing && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[min(94%,680px)] pixel-panel-warm px-4 py-3 flex flex-col gap-3">
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto w-[min(94%,680px)] pixel-panel-warm px-4 py-3 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Move className="w-4 h-4 text-[#d9a05b]" />
@@ -594,6 +621,6 @@ export function ControlHUD({
         <Camera className="w-4 h-4" />
         <span className="font-pixel text-[8px] leading-none">FOTO {hud.polaroidCount}</span>
       </button>
-    </>
+    </div>
   );
 }

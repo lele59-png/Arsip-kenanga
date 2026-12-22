@@ -5,17 +5,15 @@
   body,
   #root {
     width: 100%;
-    width: 100vw;
-    width: 100dvw;
     height: 100%;
-    height: 100vh;
-    height: 100dvh;
-    min-height: -webkit-fill-available;
     margin: 0;
     padding: 0;
     overflow: hidden;
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     background-color: #07060a;
     color: #ece8df;
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -26,24 +24,75 @@
   }
 }
 
-/* Full Edge-to-Edge Responsive Viewport for All Phones, Android, Tablets, and Monitors */
-.game-viewport {
-  position: absolute;
+/* Always-landscape outer shell locked to every pixel of the physical viewport */
+.landscape-shell {
+  position: fixed;
   top: 0;
-  left: 0;
   right: 0;
   bottom: 0;
+  left: 0;
   width: 100%;
-  width: 100vw;
-  width: 100dvw;
   height: 100%;
-  height: 100vh;
-  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
   background-color: #07060a;
   touch-action: none;
+}
+
+/* Inner game stage: exact landscape dimensions, centered, seamlessly rotated +90deg when device is portrait */
+.landscape-stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  overflow: hidden;
+  background-color: #07060a;
+  transform-origin: center center;
+  will-change: transform;
+  touch-action: none;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+.landscape-stage--normal {
+  transform: translate(-50%, -50%);
+}
+
+/* When physically rotated 90deg clockwise from portrait, map physical safe-area insets to landscape edges */
+.landscape-stage--rotated {
+  transform: translate(-50%, -50%) rotate(90deg);
+  --safe-top: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-right, 0px);
+  --safe-left: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-p-hud {
+  padding-top: max(10px, var(--safe-top));
+  padding-left: max(10px, var(--safe-left));
+  padding-right: max(10px, var(--safe-right));
+}
+
+.safe-p-screen {
+  padding-top: max(10px, var(--safe-top));
+  padding-bottom: max(10px, var(--safe-bottom));
+  padding-left: max(12px, var(--safe-left));
+  padding-right: max(12px, var(--safe-right));
+}
+
+.safe-p-bottom {
+  padding-bottom: max(12px, var(--safe-bottom));
+  padding-left: max(14px, var(--safe-left));
+  padding-right: max(14px, var(--safe-right));
+}
+
+/* Compact typography & spacing on short mobile landscape screens (e.g. 320px-440px tall) */
+@media (max-height: 480px) {
+  .title-logo-svg {
+    max-height: 54px;
+  }
 }
 
 .font-pixel {

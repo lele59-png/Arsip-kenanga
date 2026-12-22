@@ -361,6 +361,7 @@ export class ArsipKenangaEngine {
   private lookPointerId: number | null = null;
   private lastLookX = 0;
   private lastLookY = 0;
+  private isLandscapeRotated = false;
   private reducedMotion = false;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
@@ -1009,10 +1010,14 @@ export class ArsipKenangaEngine {
       return;
     }
     if (this.lookDragging && this.lookPointerId === e.pointerId) {
-      const dx = e.clientX - this.lastLookX;
-      const dy = e.clientY - this.lastLookY;
+      const rawDx = e.clientX - this.lastLookX;
+      const rawDy = e.clientY - this.lastLookY;
       this.lastLookX = e.clientX;
       this.lastLookY = e.clientY;
+      // When the game stage is CSS-rotated +90deg clockwise on a portrait phone,
+      // unrotate touch drag deltas by -90deg so looking left/right/up/down feels native.
+      const dx = this.isLandscapeRotated ? rawDy : rawDx;
+      const dy = this.isLandscapeRotated ? -rawDx : rawDy;
       this.player.yaw -= dx * 0.0052;
       this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - dy * 0.0042, -0.82, 0.82);
     }
@@ -1034,19 +1039,23 @@ export class ArsipKenangaEngine {
     e.preventDefault();
   };
 
+  private onWindowResize = () => {
+    this.resize();
+  };
+
   private onOrientationChange = () => {
-    setTimeout(this.resize, 50);
-    setTimeout(this.resize, 200);
-    setTimeout(this.resize, 500);
+    setTimeout(this.onWindowResize, 50);
+    setTimeout(this.onWindowResize, 200);
+    setTimeout(this.onWindowResize, 500);
   };
 
   private bindEvents(): void {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('resize', this.resize);
+    window.addEventListener('resize', this.onWindowResize);
     window.addEventListener('orientationchange', this.onOrientationChange);
     if (typeof window !== 'undefined' && window.visualViewport) {
-      window.visualViewport.addEventListener('resize', this.resize);
+      window.visualViewport.addEventListener('resize', this.onWindowResize);
     }
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
@@ -1062,10 +1071,10 @@ export class ArsipKenangaEngine {
     window.clearTimeout(this.timerId);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    window.removeEventListener('resize', this.resize);
+    window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('orientationchange', this.onOrientationChange);
     if (typeof window !== 'undefined' && window.visualViewport) {
-      window.visualViewport.removeEventListener('resize', this.resize);
+      window.visualViewport.removeEventListener('resize', this.onWindowResize);
     }
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
@@ -1092,42 +1101,51 @@ export class ArsipKenangaEngine {
     this.resize();
   }
 
-  public resize = (): void => {
-    const parent = this.canvas.parentElement;
-    const rect = parent ? parent.getBoundingClientRect() : null;
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  public setLandscapeRotated(rotated: boolean): void {
+    this.isLandscapeRotated = rotated;
+  }
 
-    // Use full actual layout pixel dimensions of the parent or viewport
-    const w = Math.max(
-      320,
-      Math.round(
-        (parent && parent.clientWidth > 0 ? parent.clientWidth : 0) ||
-        (rect && rect.width > 0 ? rect.width : 0) ||
-        (vv ? vv.width : 0) ||
-        (typeof window !== 'undefined' ? window.innerWidth : 1280)
-      )
-    );
-    const h = Math.max(
-      240,
-      Math.round(
-        (parent && parent.clientHeight > 0 ? parent.clientHeight : 0) ||
-        (rect && rect.height > 0 ? rect.height : 0) ||
-        (vv ? vv.height : 0) ||
-        (typeof window !== 'undefined' ? window.innerHeight : 720)
-      )
-    );
+  public resize = (explicitW?: number, explicitH?: number): void => {
+    const parent = this.canvas.parentElement;
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const fallbackW =
+      typeof window !== 'undefined'
+        ? Math.max(window.innerWidth, window.innerHeight, vv?.width ?? 0, vv?.height ?? 0)
+        : 1280;
+    const fallbackH =
+      typeof window !== 'undefined'
+        ? Math.min(window.innerWidth, window.innerHeight)
+        : 720;
+
+    // Always use untransformed layout dimensions (clientWidth/clientHeight) so a 90deg CSS rotation never swaps width/height
+    const rawW =
+      typeof explicitW === 'number' && explicitW > 0
+        ? explicitW
+        : parent && parent.clientWidth > 0
+          ? parent.clientWidth
+          : fallbackW;
+    const rawH =
+      typeof explicitH === 'number' && explicitH > 0
+        ? explicitH
+        : parent && parent.clientHeight > 0
+          ? parent.clientHeight
+          : fallbackH;
+
+    // Guarantee landscape aspect internally with zero empty edges
+    const w = Math.max(320, Math.round(rawW));
+    const h = Math.max(200, Math.round(rawH));
 
     const aspect = w / h;
     this.camera.aspect = aspect;
 
-    // Hor+ adaptive Field of View: maintains wide immersive vision in both portrait and landscape
-    if (aspect < 1.0) {
-      // Portrait mode (phone held vertically)
-      const targetHFov = (74 * Math.PI) / 180;
-      const vFov = 2 * Math.atan(Math.tan(targetHFov / 2) / aspect);
-      this.camera.fov = Math.min(96, Math.max(68, (vFov * 180) / Math.PI));
+    // Hor+ adaptive FOV across all landscape screen shapes (4:3 tablets, foldables, 16:9, 20:9, 21:9 phones)
+    if (aspect < 1.55) {
+      const targetHFov = (98 * Math.PI) / 180;
+      const vFov = 2 * Math.atan(Math.tan(targetHFov / 2) / Math.max(0.9, aspect));
+      this.camera.fov = Math.min(88, Math.max(72, (vFov * 180) / Math.PI));
+    } else if (aspect > 2.05) {
+      this.camera.fov = 68;
     } else {
-      // Landscape mode (phone held horizontally or PC/tablet)
       this.camera.fov = 72;
     }
     this.camera.updateProjectionMatrix();

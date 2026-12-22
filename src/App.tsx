@@ -149,18 +149,20 @@ function getSanityLabel(val: number): { text: string; color: string; bar: string
 }
 
 export default function App() {
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ArsipKenangaEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [layout, setLayout] = useState<ControlLayoutMap>(() => loadSavedLayout());
-  const [stageSize, setStageSize] = useState<{ w: number; h: number; isPortrait: boolean }>(() => {
-    if (typeof window === 'undefined') return { w: 1280, h: 720, isPortrait: false };
+  const [stageSize, setStageSize] = useState<{ w: number; h: number; rotated: boolean }>(() => {
+    if (typeof window === 'undefined') return { w: 1280, h: 720, rotated: false };
     const winW = window.innerWidth;
     const winH = window.innerHeight;
+    const rotated = winH > winW;
     return {
-      w: winW,
-      h: winH,
-      isPortrait: winH > winW,
+      w: Math.ceil(rotated ? winH + 4 : winW + 2),
+      h: Math.ceil(rotated ? winW + 4 : winH + 2),
+      rotated,
     };
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -173,29 +175,65 @@ export default function App() {
   const [showAchievements, setShowAchievements] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
+  const measureStage = useCallback(() => {
+    const shell = shellRef.current;
+    const rect = shell?.getBoundingClientRect();
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const rawW =
+      (rect && rect.width > 0 ? rect.width : 0) ||
+      (typeof window !== 'undefined' ? window.innerWidth : 1280) ||
+      (vv ? vv.width : 1280);
+    const rawH =
+      (rect && rect.height > 0 ? rect.height : 0) ||
+      (typeof window !== 'undefined' ? window.innerHeight : 720) ||
+      (vv ? vv.height : 720);
+    const rotated = rawH > rawW;
+    // Always add a tiny bleed (+4px rotated, +2px normal) so subpixel rounding never leaves an unfilled edge sliver
+    const w = Math.ceil(rotated ? rawH + 4 : rawW + 2);
+    const h = Math.ceil(rotated ? rawW + 4 : rawH + 2);
+    return { w, h, rotated };
+  }, []);
+
   useEffect(() => {
     const handleFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
     };
     document.addEventListener('fullscreenchange', handleFsChange);
-    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+    document.addEventListener('webkitfullscreenchange', handleFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      document.removeEventListener('webkitfullscreenchange', handleFsChange);
+    };
   }, []);
 
   const toggleFullscreen = useCallback(() => {
     try {
-      if (!document.fullscreenElement) {
-        const root = document.documentElement as unknown as {
-          requestFullscreen?: () => Promise<void>;
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+        const root = document.documentElement as HTMLElement & {
+          requestFullscreen?: (opts?: { navigationUI?: 'hide' | 'show' | 'auto' }) => Promise<void>;
           webkitRequestFullscreen?: () => Promise<void>;
         };
-        if (root.requestFullscreen) {
-          root.requestFullscreen().catch(() => {});
-        } else if (root.webkitRequestFullscreen) {
-          root.webkitRequestFullscreen().catch(() => {});
+        const req = root.requestFullscreen
+          ? root.requestFullscreen({ navigationUI: 'hide' })
+          : root.webkitRequestFullscreen?.();
+        if (req && typeof req.then === 'function') {
+          req
+            .then(() => {
+              const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+              orient?.lock?.('landscape')?.catch(() => {});
+            })
+            .catch(() => {});
         }
       } else {
         if (document.exitFullscreen) {
           document.exitFullscreen().catch(() => {});
+        } else if (doc.webkitExitFullscreen) {
+          doc.webkitExitFullscreen().catch(() => {});
         }
       }
     } catch {
@@ -205,15 +243,16 @@ export default function App() {
 
   useEffect(() => {
     const syncOrientation = () => {
-      const winW = window.innerWidth;
-      const winH = window.innerHeight;
-      setStageSize({
-        w: winW,
-        h: winH,
-        isPortrait: winH > winW,
-      });
+      const next = measureStage();
+      setStageSize((prev) =>
+        prev.w === next.w && prev.h === next.h && prev.rotated === next.rotated ? prev : next,
+      );
+      engineRef.current?.setLandscapeRotated(next.rotated);
+      engineRef.current?.resize(next.w, next.h);
       requestAnimationFrame(() => {
-        engineRef.current?.resize();
+        const after = measureStage();
+        engineRef.current?.setLandscapeRotated(after.rotated);
+        engineRef.current?.resize(after.w, after.h);
       });
     };
 
@@ -223,31 +262,36 @@ export default function App() {
     window.addEventListener('orientationchange', syncOrientation);
     window.visualViewport?.addEventListener('resize', syncOrientation);
     window.visualViewport?.addEventListener('scroll', syncOrientation);
+    document.addEventListener('fullscreenchange', syncOrientation);
+    document.addEventListener('webkitfullscreenchange', syncOrientation);
+    const orient = screen.orientation as ScreenOrientation | undefined;
+    orient?.addEventListener?.('change', syncOrientation);
 
-    const container = canvasRef.current?.parentElement;
+    const shell = shellRef.current;
     let ro: ResizeObserver | null = null;
-    if (container && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => {
-        engineRef.current?.resize();
-      });
-      ro.observe(container);
+    if (shell && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncOrientation);
+      ro.observe(shell);
     }
 
-    const t1 = setTimeout(syncOrientation, 100);
-    const t2 = setTimeout(syncOrientation, 350);
-    const t3 = setTimeout(syncOrientation, 600);
+    const t1 = setTimeout(syncOrientation, 60);
+    const t2 = setTimeout(syncOrientation, 220);
+    const t3 = setTimeout(syncOrientation, 480);
 
     return () => {
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', syncOrientation);
       window.visualViewport?.removeEventListener('resize', syncOrientation);
       window.visualViewport?.removeEventListener('scroll', syncOrientation);
+      document.removeEventListener('fullscreenchange', syncOrientation);
+      document.removeEventListener('webkitfullscreenchange', syncOrientation);
+      orient?.removeEventListener?.('change', syncOrientation);
       ro?.disconnect();
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
     };
-  }, []);
+  }, [measureStage]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -256,22 +300,44 @@ export default function App() {
       setHud(snapshot);
     });
     engineRef.current = engine;
+    const initial = measureStage();
+    engine.setLandscapeRotated(initial.rotated);
+    engine.resize(initial.w, initial.h);
     engine.start();
 
     return () => {
       engine.destroy();
       engineRef.current = null;
     };
-  }, []);
+  }, [measureStage]);
 
   const tryLockLandscape = useCallback(() => {
     try {
-      const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
-      if (orient && typeof orient.lock === 'function') {
-        orient.lock('landscape').catch(() => {
-          // Browsers without fullscreen/permission ignore orientation lock gracefully
-        });
+      const isTouch =
+        typeof window !== 'undefined' &&
+        (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const root = document.documentElement as HTMLElement & {
+        requestFullscreen?: (opts?: { navigationUI?: 'hide' | 'show' | 'auto' }) => Promise<void>;
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      const lockOrient = () => {
+        const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+        if (orient && typeof orient.lock === 'function') {
+          orient.lock('landscape').catch(() => {});
+        }
+      };
+
+      if (isTouch && !document.fullscreenElement && !doc.webkitFullscreenElement) {
+        const fsReq = root.requestFullscreen
+          ? root.requestFullscreen({ navigationUI: 'hide' })
+          : root.webkitRequestFullscreen?.();
+        if (fsReq && typeof fsReq.then === 'function') {
+          fsReq.then(lockOrient).catch(lockOrient);
+          return;
+        }
       }
+      lockOrient();
     } catch {
       // ignore
     }
@@ -343,21 +409,30 @@ export default function App() {
   const showControls = hud.screen === 'PLAYING' || hud.screen === 'LAYOUT_EDIT';
 
   return (
-    <div className="game-viewport text-[#ece6dc]">
-      {/* Isolated Full-Viewport 3D WebGL Canvas */}
-      <canvas
-        ref={canvasRef}
-        className={`absolute inset-0 block w-full h-full ${hud.screen === 'PLAYING' ? 'cursor-crosshair' : ''} ${
-          hud.screen === 'PLAYING' && (hud.jumpscareAlpha > 0.12 || hud.sanityDistortion > 0.55)
-            ? 'animate-sanity-shake'
-            : ''
-        }`}
-        aria-label="Dunia 3D Arsip Kenanga"
-      />
+    <div ref={shellRef} className="landscape-shell">
+      <div
+        className={`landscape-stage ${
+          stageSize.rotated ? 'landscape-stage--rotated' : 'landscape-stage--normal'
+        } text-[#ece6dc]`}
+        style={{
+          width: `${stageSize.w}px`,
+          height: `${stageSize.h}px`,
+        }}
+      >
+        {/* Isolated Full-Viewport 3D WebGL Canvas */}
+        <canvas
+          ref={canvasRef}
+          className={`absolute inset-0 block w-full h-full ${hud.screen === 'PLAYING' ? 'cursor-crosshair' : ''} ${
+            hud.screen === 'PLAYING' && (hud.jumpscareAlpha > 0.12 || hud.sanityDistortion > 0.55)
+              ? 'animate-sanity-shake'
+              : ''
+          }`}
+          aria-label="Dunia 3D Arsip Kenanga"
+        />
 
       {/* Subtle L4D-style Center First-Person Crosshair */}
       {hud.screen === 'PLAYING' && (
-        <div className="fixed inset-0 z-10 pointer-events-none flex items-center justify-center">
+        <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center">
           <div className="relative w-5 h-5 flex items-center justify-center opacity-70">
             <span
               className={`w-1 h-1 rounded-full ${
@@ -378,13 +453,13 @@ export default function App() {
 
       {/* Subtle CRT Scanlines overlay (toggleable in Settings) */}
       {settings.scanlines && (
-        <div className="scanlines fixed inset-0 z-10 pointer-events-none" />
+        <div className="scanlines absolute inset-0 z-10 pointer-events-none" />
       )}
 
       {/* Sanity Atmospheric Vignette (Darkens & pulses crimson as sanity hits critical levels) */}
       {hud.screen === 'PLAYING' && (
         <div
-          className={`fixed inset-0 z-10 pointer-events-none transition-opacity duration-200 ${
+          className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-200 ${
             hud.sanity < 30 ? 'animate-crimson-pulse' : ''
           }`}
           style={{
@@ -400,7 +475,7 @@ export default function App() {
       {/* Intense Screen Glitch Tear Bars during critical sanity or jumpscare */}
       {hud.screen === 'PLAYING' && (hud.sanityDistortion > 0.14 || hud.jumpscareAlpha > 0.04) && (
         <div
-          className="fixed inset-0 z-[54] pointer-events-none overflow-hidden"
+          className="absolute inset-0 z-[54] pointer-events-none overflow-hidden"
           style={{ opacity: Math.min(1, Math.max(hud.sanityDistortion, hud.jumpscareAlpha)) }}
           aria-hidden="true"
         >
@@ -416,7 +491,7 @@ export default function App() {
       {hud.screen === 'PLAYING' && hud.archivistFear > 0.08 && (
         <>
           <div
-            className="fixed inset-0 z-15 pointer-events-none transition-opacity duration-200"
+            className="absolute inset-0 z-15 pointer-events-none transition-opacity duration-200"
             style={{
               background:
                 'radial-gradient(circle at center, rgba(0,0,0,0) 26%, rgba(16,44,62,0.72) 72%, rgba(28,14,54,0.9) 100%)',
@@ -424,7 +499,7 @@ export default function App() {
             }}
           />
           {hud.archivistFear > 0.45 && (
-            <div className="fixed top-[86px] left-1/2 -translate-x-1/2 z-25 pointer-events-none px-3 py-1 bg-[#0c1d2b]/90 border border-[#6bd4e8] font-pixel text-[10px] tracking-wider text-[#b8f3ff] animate-jitter whitespace-nowrap">
+            <div className="absolute top-[86px] left-1/2 -translate-x-1/2 z-25 pointer-events-none px-3 py-1 bg-[#0c1d2b]/90 border border-[#6bd4e8] font-pixel text-[10px] tracking-wider text-[#b8f3ff] animate-jitter whitespace-nowrap">
               TEROR PENGARSIP
             </div>
           )}
@@ -434,7 +509,7 @@ export default function App() {
       {/* Dramatic Red Lightning Flash Overlay (strikes on jumpscare & critical sanity terror) */}
       {(hud.redLightningAlpha > 0.05 || hud.jumpscareAlpha > 0.04) && (
         <div
-          className="fixed inset-0 z-[57] pointer-events-none animate-red-lightning"
+          className="absolute inset-0 z-[57] pointer-events-none animate-red-lightning"
           style={{
             opacity: Math.min(1, Math.max(hud.redLightningAlpha, hud.jumpscareAlpha * 0.9)),
             background:
@@ -498,7 +573,7 @@ export default function App() {
       {/* Dynamic Spectral Jumpscare Silhouette Flash (pairs with 3D camera lunge) */}
       {hud.jumpscareAlpha > 0.04 && (
         <div
-          className="fixed inset-0 z-[58] pointer-events-none flex items-center justify-center"
+          className="absolute inset-0 z-[58] pointer-events-none flex items-center justify-center"
           style={{
             opacity: Math.min(0.92, hud.jumpscareAlpha),
           }}
@@ -526,7 +601,7 @@ export default function App() {
 
       {/* Auto-Saved Lantai 2 Checkpoint Banner */}
       {hud.screen === 'PLAYING' && hud.checkpointBanner && (
-        <div className="fixed top-[104px] left-1/2 -translate-x-1/2 z-30 pointer-events-none flex items-center gap-2 px-4 py-1.5 bg-[#0e2119]/95 border-2 border-[#78d9ab] text-[#dcfff0] shadow-lg animate-story-fade whitespace-nowrap">
+        <div className="absolute top-[104px] left-1/2 -translate-x-1/2 z-30 pointer-events-none flex items-center gap-2 px-4 py-1.5 bg-[#0e2119]/95 border-2 border-[#78d9ab] text-[#dcfff0] shadow-lg animate-story-fade whitespace-nowrap">
           <Save className="w-3.5 h-3.5 text-[#87e0b6]" />
           <span className="font-pixel text-[10px] tracking-wider">CHECKPOINT LANTAI 2 TERSIMPAN</span>
         </div>
@@ -542,18 +617,18 @@ export default function App() {
           ? Math.min(52, hud.faintProgress * 120)
           : Math.max(0, (1 - hud.faintProgress) * 52);
         return (
-          <div className="fixed inset-0 z-[59] pointer-events-none flex items-center justify-center">
+          <div className="absolute inset-0 z-[59] pointer-events-none flex items-center justify-center">
             <div
               className="absolute inset-0 bg-[#050204] transition-opacity duration-75"
               style={{ opacity: opacity * 0.96 }}
             />
             {/* Closing / opening upper & lower eyelids */}
             <div
-              className="fixed inset-x-0 top-0 bg-black"
+              className="absolute inset-x-0 top-0 bg-black"
               style={{ height: `${lidHeight}%` }}
             />
             <div
-              className="fixed inset-x-0 bottom-0 bg-black"
+              className="absolute inset-x-0 bottom-0 bg-black"
               style={{ height: `${lidHeight}%` }}
             />
             {isBlackout && hud.faintProgress > 0.18 && (
@@ -581,7 +656,7 @@ export default function App() {
           <div
             key={w.id}
             style={{ left: `${w.xPct}%`, top: `${w.yPct}%` }}
-            className={`fixed z-20 -translate-x-1/2 pointer-events-none animate-whisper font-pixel text-[11px] sm:text-xs whitespace-nowrap ${
+            className={`absolute z-20 -translate-x-1/2 pointer-events-none animate-whisper font-pixel text-[11px] sm:text-xs whitespace-nowrap ${
               w.distorted ? 'text-[#ff7585] animate-jitter' : 'text-[#cbb8e6]/80'
             }`}
           >
@@ -594,23 +669,17 @@ export default function App() {
       {/* =================================================================== */}
       {hud.screen === 'TITLE' && (
         <div
-          className="fixed inset-0 z-40 flex flex-col items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-[#07060a]/75 via-[#07060a]/35 to-[#07060a]/88 overflow-y-auto"
-          style={{
-            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
-            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
-            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
-            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
-          }}
+          className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-gradient-to-b from-[#07060a]/75 via-[#07060a]/35 to-[#07060a]/88 overflow-y-auto safe-p-screen"
         >
-          <div className="flex flex-col items-center text-center max-w-xl">
-            <p className="text-xs tracking-[0.22em] text-[#cfa775] font-medium mb-3">
+          <div className="flex flex-col items-center text-center max-w-2xl w-full">
+            <p className="text-[10px] sm:text-xs tracking-[0.22em] text-[#cfa775] font-medium mb-1 sm:mb-2">
               Investigasi Paranormal · Panti Asuhan 1987
             </p>
 
             {/* Bespoke Inline SVG Title Lockup */}
             <svg
               viewBox="0 0 420 96"
-              className="w-[min(86%,440px)] h-auto mb-3 drop-shadow-[0_6px_18px_rgba(0,0,0,0.9)]"
+              className="title-logo-svg w-[min(78%,410px)] h-auto mb-1.5 sm:mb-2.5 drop-shadow-[0_6px_18px_rgba(0,0,0,0.9)]"
               role="img"
               aria-label="Arsip Kenanga"
             >
@@ -640,13 +709,13 @@ export default function App() {
               <rect x="202" y="75" width="16" height="8" fill="#802a38" />
             </svg>
 
-            <p className="text-xs sm:text-sm text-[#cfc5b8] leading-relaxed mb-5 max-w-md">
+            <p className="hidden sm:block text-[11px] sm:text-xs text-[#cfc5b8] leading-snug mb-2.5 sm:mb-4 max-w-md">
               Investigasi horor survival orang pertama 3D di Panti Asuhan Kenanga. Gunakan senter taktis,
               lampu UV, kamera Polaroid, dan detektor EMF sebelum kegelapan menelan kewarasanmu.
             </p>
 
             {/* Difficulty / Tutorial Mode Selector */}
-            <div className="flex flex-col items-center gap-2 mb-5 w-full max-w-lg">
+            <div className="flex flex-col items-center gap-1 sm:gap-1.5 mb-2.5 sm:mb-4 w-full max-w-lg">
               <div className="flex flex-wrap items-center justify-center gap-1 p-1 bg-[#14101a]/90 border border-[#45394f]">
                 {(['GHOST', 'EASY', 'NORMAL', 'HARD', 'NIGHTMARE'] as DifficultyMode[]).map((mode) => {
                   const active = hud.difficulty === mode;
@@ -764,12 +833,7 @@ export default function App() {
       {/* =================================================================== */}
       {hud.screen === 'PLAYING' && (
         <div
-          className="fixed inset-x-0 top-0 z-25 pointer-events-none px-3 pt-3 flex items-start justify-between gap-2"
-          style={{
-            paddingTop: 'max(12px, env(safe-area-inset-top, 12px))',
-            paddingLeft: 'max(12px, env(safe-area-inset-left, 12px))',
-            paddingRight: 'max(12px, env(safe-area-inset-right, 12px))',
-          }}
+          className="absolute inset-x-0 top-0 z-25 pointer-events-none flex items-start justify-between gap-2 safe-p-hud"
         >
           {/* Top-Left: Sanity, Battery & EMF Cluster */}
           <div className="bg-[#0e0b12]/88 border-2 border-[#3c3345] px-3 py-2 flex flex-col gap-1.5 min-w-[152px] sm:min-w-[186px]">
@@ -947,10 +1011,13 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={() => {
+                engineRef.current?.setScreen('PAUSED');
+                setShowSettings(true);
+              }}
               className="w-9 h-9 flex items-center justify-center bg-[#15111b]/90 hover:bg-[#261f30] border-2 border-[#594b63] text-[#ede3d5] cursor-pointer"
-              title="Pengaturan Grafik & FPS"
-              aria-label="Pengaturan Grafik dan FPS"
+              title="Jeda & Pengaturan Grafik"
+              aria-label="Jeda dan Pengaturan"
             >
               <Settings className="w-4 h-4 text-[#d9a05b]" />
             </button>
@@ -995,7 +1062,7 @@ export default function App() {
         const gy = (hud.minimap.ghostY / spanY) * 58;
         const angleDeg = (-hud.minimap.yaw * 180) / Math.PI;
         return (
-          <div className="fixed top-[58px] right-3 z-20 pointer-events-none hidden sm:flex flex-col items-end gap-0.5">
+          <div className="absolute top-[58px] right-3 z-20 pointer-events-none hidden sm:flex flex-col items-end gap-0.5" style={{ right: 'max(12px, var(--safe-right))' }}>
             <div className="bg-[#0a0c0c]/88 border border-[#3a3c42] p-1 shadow-md">
               <svg viewBox="0 0 86 58" className="w-[86px] h-[58px] block" aria-hidden="true">
                 <rect x="0" y="0" width="86" height="58" fill="#0d1110" />
@@ -1025,7 +1092,7 @@ export default function App() {
 
       {/* Compact Ghost Mode Tutorial Checklist */}
       {hud.screen === 'PLAYING' && hud.difficulty === 'GHOST' && (
-        <div className="fixed top-[84px] left-3 z-25 pointer-events-auto max-w-[235px]">
+        <div className="absolute top-[84px] left-3 z-25 pointer-events-auto max-w-[235px]" style={{ left: 'max(12px, var(--safe-left))' }}>
           {showTutorialCard ? (
             <div className="bg-[#0e1714]/90 border border-[#56a885] px-2.5 py-2 text-[10px] text-[#dffaf0] flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#2b4d3f]">
@@ -1064,14 +1131,14 @@ export default function App() {
 
       {/* Compact mobile room strip */}
       {hud.screen === 'PLAYING' && hud.difficulty !== 'GHOST' && (
-        <div className="md:hidden fixed top-[78px] left-3 z-20 pointer-events-none text-[10px] text-[#d9cfc5] bg-[#0e0b12]/75 px-2 py-0.5 border border-[#3a3042]">
+        <div className="md:hidden absolute top-[78px] left-3 z-20 pointer-events-none text-[10px] text-[#d9cfc5] bg-[#0e0b12]/75 px-2 py-0.5 border border-[#3a3042]" style={{ left: 'max(12px, var(--safe-left))' }}>
           {hud.roomName} (Lt.{hud.currentFloor}) · {hud.inSafeZone ? 'ZONA AMAN' : hud.ghostAlert}
         </div>
       )}
 
       {/* Interaction Context Prompt */}
       {hud.screen === 'PLAYING' && hud.promptLabel && !hud.dialog && (
-        <div className="fixed bottom-[24%] left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+        <div className="absolute bottom-[24%] left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div
             className={`px-3 py-1.5 font-pixel text-[10px] sm:text-xs border-2 whitespace-nowrap ${
               hud.promptRequiresUV
@@ -1089,7 +1156,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => engineRef.current?.dismissDialog()}
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-35 w-[min(92%,520px)] text-left px-4 py-3 border-2 shadow-xl cursor-pointer ${
+          className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-35 w-[min(92%,520px)] text-left px-4 py-3 border-2 shadow-xl cursor-pointer ${
             hud.dialog.accent === 'uv'
               ? 'bg-[#1c132b]/95 border-[#a878ff] text-[#f0e6ff]'
               : hud.dialog.accent === 'danger'
@@ -1123,7 +1190,9 @@ export default function App() {
           onUseItem={() => engineRef.current?.useQuickItem()}
           onStunFlash={() => engineRef.current?.triggerStunFlash()}
           onTakePolaroid={() => engineRef.current?.takePolaroid()}
-          isPortrait={stageSize.isPortrait}
+          landscapeRotated={stageSize.rotated}
+          stageW={stageSize.w}
+          stageH={stageSize.h}
         />
       )}
 
@@ -1173,21 +1242,17 @@ export default function App() {
       {/* =================================================================== */}
       {hud.screen === 'PAUSED' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 overflow-y-auto"
-          style={{
-            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
-            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
-            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
-            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
-          }}
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/78 overflow-y-auto safe-p-screen"
         >
-          <div className="w-full max-w-sm pixel-panel p-6 flex flex-col gap-3 text-center">
-            <h2 className="font-pixel text-lg text-[#f0cfa0]">JEDA INVESTIGASI</h2>
-            <p className="text-xs text-[#aba0b5]">
-              {hud.roomName} · {hud.cluesFound.length}/{Object.keys(CLUES).length} Bukti · {formatTime(hud.elapsedSeconds)}
-            </p>
+          <div className="w-full max-w-lg max-h-[94%] overflow-y-auto pixel-panel p-4 sm:p-5 flex flex-col gap-2.5 text-center">
+            <div>
+              <h2 className="font-pixel text-base sm:text-lg text-[#f0cfa0]">GAME DIJEDA</h2>
+              <p className="text-[11px] text-[#aba0b5]">
+                {hud.roomName} · {hud.cluesFound.length}/{Object.keys(CLUES).length} Bukti · {formatTime(hud.elapsedSeconds)}
+              </p>
+            </div>
             {/* Switch difficulty on the fly */}
-            <div className="flex flex-wrap items-center justify-center gap-1 py-1">
+            <div className="flex flex-wrap items-center justify-center gap-1">
               {(['GHOST', 'EASY', 'NORMAL', 'HARD', 'NIGHTMARE'] as DifficultyMode[]).map((mode) => {
                 const active = hud.difficulty === mode;
                 return (
@@ -1195,7 +1260,7 @@ export default function App() {
                     key={mode}
                     type="button"
                     onClick={() => engineRef.current?.setDifficulty(mode)}
-                    className={`px-2.5 py-1 text-[11px] font-medium border cursor-pointer ${
+                    className={`px-2 py-1 text-[10px] sm:text-[11px] font-medium border cursor-pointer ${
                       active
                         ? 'bg-[#3b2e33] border-[#d9a05b] text-[#ffe8bd]'
                         : 'bg-[#17131c] border-[#3d3347] text-[#a398ad]'
@@ -1206,87 +1271,94 @@ export default function App() {
                 );
               })}
             </div>
+            {/* Primary Resume CTA */}
             <button
               type="button"
               onClick={() => engineRef.current?.resumeGame()}
               className="flex items-center justify-center gap-2 py-2.5 text-xs font-bold pixel-btn bg-[#b87b39] hover:bg-[#cf8e46] border-[#f2c485] text-[#140d08] cursor-pointer"
             >
               <Play className="w-4 h-4" />
-              Lanjutkan
+              Lanjutkan Permainan
             </button>
-            <button
-              type="button"
-              onClick={() => setShowAchievements(true)}
-              className="flex items-center justify-center gap-2 py-2.5 text-xs font-medium pixel-btn bg-[#292015] hover:bg-[#3d2f1f] border-[#c89a4a] text-[#ffd984] cursor-pointer"
-            >
-              <Trophy className="w-4 h-4" />
-              Pencapaian Paranormal
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="flex items-center justify-center gap-2 py-2.5 text-xs font-medium pixel-btn bg-[#1c2126] hover:bg-[#283138] border-[#5f828a] text-[#e3f4f7] cursor-pointer"
-            >
-              <Settings className="w-4 h-4 text-[#87e0b6]" />
-              Pengaturan Grafik & FPS ({settings.targetFps})
-            </button>
-            <button
-              type="button"
-              onClick={toggleFullscreen}
-              className="flex items-center justify-center gap-2 py-2.5 text-xs font-medium pixel-btn bg-[#132b21] hover:bg-[#1a382b] border-[#5cb58d] text-[#e0fff2] cursor-pointer"
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#87e0b6]" /> : <Maximize2 className="w-4 h-4 text-[#87e0b6]" />}
-              {isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh (Edge-to-Edge)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.openLayoutEditor()}
-              className="flex items-center justify-center gap-2 py-2.5 text-xs font-medium pixel-btn bg-[#241c2b] hover:bg-[#33283d] text-[#f0e6d8] cursor-pointer"
-            >
-              <Move className="w-4 h-4 text-[#d9a05b]" />
-              Atur Posisi Joystick & Tombol
-            </button>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.openJournal()}
-              className="py-2.5 text-xs font-medium pixel-btn bg-[#1f1924] hover:bg-[#2d2436] text-[#f0e6d8] cursor-pointer"
-            >
-              Buka Jurnal Bukti
-            </button>
-            <button
-              type="button"
-              onClick={handleReplayIntro}
-              className="flex items-center justify-center gap-2 py-2 text-xs text-[#cfa775] bg-[#1a1521] hover:bg-[#282033] border border-[#4f3e59] cursor-pointer"
-            >
-              <Film className="w-3.5 h-3.5" />
-              Putar Ulang Intro
-            </button>
+            {/* Compact 2-column menu options so everything fits in mobile landscape */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] font-medium pixel-btn bg-[#1c2126] hover:bg-[#283138] border-[#5f828a] text-[#e3f4f7] cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#87e0b6] shrink-0" />
+                <span className="truncate">Pengaturan ({settings.targetFps} FPS)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.openLayoutEditor()}
+                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] font-medium pixel-btn bg-[#241c2b] hover:bg-[#33283d] text-[#f0e6d8] cursor-pointer"
+              >
+                <Move className="w-3.5 h-3.5 text-[#d9a05b] shrink-0" />
+                <span className="truncate">Atur Kontrol</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.openJournal()}
+                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] font-medium pixel-btn bg-[#1f1924] hover:bg-[#2d2436] text-[#f0e6d8] cursor-pointer"
+              >
+                Jurnal Bukti
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAchievements(true)}
+                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] font-medium pixel-btn bg-[#292015] hover:bg-[#3d2f1f] border-[#c89a4a] text-[#ffd984] cursor-pointer"
+              >
+                <Trophy className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Pencapaian</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] font-medium pixel-btn bg-[#132b21] hover:bg-[#1a382b] border-[#5cb58d] text-[#e0fff2] cursor-pointer"
+              >
+                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#87e0b6] shrink-0" /> : <Maximize2 className="w-3.5 h-3.5 text-[#87e0b6] shrink-0" />}
+                <span className="truncate">{isFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleReplayIntro}
+                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] text-[#cfa775] bg-[#1a1521] hover:bg-[#282033] border border-[#4f3e59] cursor-pointer"
+              >
+                <Film className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Putar Intro</span>
+              </button>
+            </div>
             {hud.hasCheckpoint && (
               <button
                 type="button"
                 onClick={() => engineRef.current?.loadCheckpoint()}
-                className="flex items-center justify-center gap-2 py-2 text-xs font-medium text-[#dcfff0] bg-[#163327] hover:bg-[#1f4737] border border-[#5cb58d] cursor-pointer"
+                className="flex items-center justify-center gap-2 py-2 text-[11px] font-medium text-[#dcfff0] bg-[#163327] hover:bg-[#1f4737] border border-[#5cb58d] cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5 text-[#87e0b6]" />
                 Muat Checkpoint ({hud.checkpointLabel ?? 'Lantai 2'})
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startGame()}
-              className="flex items-center justify-center gap-2 py-2 text-xs text-[#e0939b] bg-[#241419] hover:bg-[#361c24] border border-[#6e343e] cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Mulai Ulang
-            </button>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.setScreen('TITLE')}
-              className="flex items-center justify-center gap-2 py-2 text-xs text-[#cfc5b8] bg-[#14101a] hover:bg-[#231c2e] border border-[#4a3e54] cursor-pointer"
-            >
-              <Home className="w-3.5 h-3.5" />
-              Kembali ke Menu Utama
-            </button>
+            {/* Prominent Restart & Main Menu row */}
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#32293b]">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startGame()}
+                className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-[#ffd1d6] hover:text-white bg-[#33161d] hover:bg-[#471f29] border-2 border-[#a84252] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restart
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setScreen('TITLE')}
+                className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-[#f0e4d4] hover:text-white bg-[#1a1521] hover:bg-[#282033] border-2 border-[#594b63] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5 text-[#d9a05b]" />
+                Main Menu
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1296,13 +1368,7 @@ export default function App() {
       {/* =================================================================== */}
       {hud.screen === 'VICTORY' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/82 overflow-y-auto"
-          style={{
-            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
-            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
-            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
-            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
-          }}
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/82 overflow-y-auto safe-p-screen"
         >
           <div className="w-full max-w-md pixel-panel-warm p-6 text-center flex flex-col gap-4">
             <p className="text-[11px] tracking-[0.2em] text-[#87e0b6]">KASUS SELESAI</p>
@@ -1356,13 +1422,7 @@ export default function App() {
       {/* =================================================================== */}
       {hud.screen === 'GAME_OVER' && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0d0407]/88 overflow-y-auto"
-          style={{
-            paddingTop: 'max(16px, env(safe-area-inset-top, 16px))',
-            paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
-            paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
-            paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
-          }}
+          className="absolute inset-0 z-50 flex items-center justify-center bg-[#0d0407]/88 overflow-y-auto safe-p-screen"
         >
           <div className="w-full max-w-md pixel-panel p-6 border-[#8c2d3a] text-center flex flex-col gap-4">
             <h2 className="font-pixel text-xl text-[#ff6473]">INVESTIGASI GAGAL</h2>
@@ -1425,6 +1485,15 @@ export default function App() {
           currentFps={hud.fps}
           onChange={handleChangeSettings}
           onClose={() => setShowSettings(false)}
+          inGame={hud.screen !== 'TITLE'}
+          onRestart={() => {
+            setShowSettings(false);
+            engineRef.current?.startGame();
+          }}
+          onMainMenu={() => {
+            setShowSettings(false);
+            engineRef.current?.setScreen('TITLE');
+          }}
         />
       )}
 
@@ -1453,12 +1522,7 @@ export default function App() {
         const current = beats[Math.min(beats.length - 1, hud.endingBeat)];
         return (
           <div
-            className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#050809]/96 via-[#050809]/82 to-transparent flex flex-col items-center gap-3 text-center"
-            style={{
-              paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
-              paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
-              paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
-            }}
+            className="absolute inset-x-0 bottom-0 z-[56] pt-4 sm:pt-6 bg-gradient-to-t from-[#050809]/96 via-[#050809]/82 to-transparent flex flex-col items-center gap-3 text-center safe-p-bottom"
           >
             <div className="max-w-xl flex flex-col gap-1.5">
               <p className="font-pixel text-[10px] tracking-[0.22em] text-[#87e0b6]">
@@ -1544,12 +1608,7 @@ export default function App() {
         const current = beats[Math.min(beats.length - 1, hud.endingBeat)];
         return (
           <div
-            className="fixed inset-x-0 bottom-0 z-[56] p-4 sm:p-6 bg-gradient-to-t from-[#0b0204]/98 via-[#0b0204]/86 to-transparent flex flex-col items-center gap-3 text-center"
-            style={{
-              paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))',
-              paddingLeft: 'max(16px, env(safe-area-inset-left, 16px))',
-              paddingRight: 'max(16px, env(safe-area-inset-right, 16px))',
-            }}
+            className="absolute inset-x-0 bottom-0 z-[56] pt-4 sm:pt-6 bg-gradient-to-t from-[#0b0204]/98 via-[#0b0204]/86 to-transparent flex flex-col items-center gap-3 text-center safe-p-bottom"
           >
             <div className="max-w-xl flex flex-col gap-1.5">
               <p className="font-pixel text-[10px] tracking-[0.22em] text-[#ff7382]">
@@ -1629,6 +1688,7 @@ export default function App() {
       {showLeaderboard && (
         <LeaderboardModal onClose={() => setShowLeaderboard(false)} />
       )}
+      </div>
     </div>
   );
 }

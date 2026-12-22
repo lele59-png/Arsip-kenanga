@@ -64,7 +64,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 export function AchievementsModal({ hud, onClose, onPageFlip }: AchievementsModalProps) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/82 animate-backdrop-in"
+      className="absolute inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/82 animate-backdrop-in safe-p-screen"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onPageFlip();

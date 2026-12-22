@@ -267,7 +267,7 @@ export function JournalModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 ${
+      className={`absolute inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 safe-p-screen ${
         isClosing ? 'animate-backdrop-out' : 'animate-backdrop-in'
       }`}
       onClick={(e) => {

@@ -1,4 +1,4 @@
-import { CloudLightning, CloudRain, Gauge, Moon, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { CloudLightning, CloudRain, Gauge, Home, Moon, Pause, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { DEFAULT_SETTINGS, GRAPHICS_PRESETS } from '../game/settings';
 import type { GameSettings, GraphicsPreset, TargetFpsOption, WeatherMode } from '../game/types';
 
@@ -7,6 +7,9 @@ interface SettingsModalProps {
   currentFps: number;
   onChange: (next: GameSettings) => void;
   onClose: () => void;
+  inGame?: boolean;
+  onRestart?: () => void;
+  onMainMenu?: () => void;
 }
 
 const FPS_OPTIONS: TargetFpsOption[] = [30, 60, 90, 120];
@@ -17,6 +20,9 @@ export function SettingsModal({
   currentFps,
   onChange,
   onClose,
+  inGame = false,
+  onRestart,
+  onMainMenu,
 }: SettingsModalProps) {
   const applyPreset = (preset: GraphicsPreset) => {
     onChange({
@@ -42,7 +48,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-5 bg-black/82 animate-backdrop-in"
+      className="absolute inset-0 z-[55] flex items-center justify-center p-3 sm:p-5 bg-black/82 animate-backdrop-in safe-p-screen"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -53,9 +59,19 @@ export function SettingsModal({
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4 text-[#d9a05b]" />
             <div>
-              <h2 className="font-pixel text-sm text-[#f0cfa0]">PENGATURAN GRAFIK & FPS</h2>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-pixel text-sm text-[#f0cfa0]">PENGATURAN GRAFIK & FPS</h2>
+                {inGame && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#362229] border border-[#e06573] font-pixel text-[9px] text-[#ffdbe0]">
+                    <Pause className="w-2.5 h-2.5" />
+                    DIJEDA
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-[#9e94a8]">
-                Atur kualitas visual & kunci frame rate tetap stabil di target pilihan.
+                {inGame
+                  ? 'Permainan dijeda saat menu pengaturan dibuka.'
+                  : 'Atur kualitas visual & kunci frame rate tetap stabil di target pilihan.'}
               </p>
             </div>
           </div>
@@ -290,21 +306,43 @@ export function SettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-[#3a3140] bg-[#16121b]">
-          <button
-            type="button"
-            onClick={() => onChange({ ...DEFAULT_SETTINGS })}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs text-[#cfc4d6] hover:text-white bg-[#211b29] border border-[#4a3f57] cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Default (120 FPS)
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-[#3a3140] bg-[#16121b]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onChange({ ...DEFAULT_SETTINGS })}
+              className="flex items-center gap-1.5 px-2.5 py-2 text-[11px] text-[#cfc4d6] hover:text-white bg-[#211b29] border border-[#4a3f57] cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Default
+            </button>
+            {inGame && onRestart && (
+              <button
+                type="button"
+                onClick={onRestart}
+                className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-medium text-[#ffccd2] hover:text-white bg-[#33171e] hover:bg-[#472029] border border-[#a84252] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restart
+              </button>
+            )}
+            {inGame && onMainMenu && (
+              <button
+                type="button"
+                onClick={onMainMenu}
+                className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-medium text-[#f0e4d4] hover:text-white bg-[#1e1826] hover:bg-[#2c2338] border border-[#5f4f6e] cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5 text-[#d9a05b]" />
+                Main Menu
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 text-xs font-bold pixel-btn bg-[#b87b39] hover:bg-[#cf8e46] border-[#f2c485] text-[#140d08] cursor-pointer"
+            className="px-4 py-2 text-xs font-bold pixel-btn bg-[#b87b39] hover:bg-[#cf8e46] border-[#f2c485] text-[#140d08] cursor-pointer"
           >
-            Simpan & Tutup
+            {inGame ? 'Simpan & Kembali' : 'Simpan & Tutup'}
           </button>
         </div>
       </div>
