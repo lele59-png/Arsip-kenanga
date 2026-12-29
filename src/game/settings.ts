@@ -1,6 +1,6 @@
 import type { GameSettings, GraphicsPreset } from './types';
 
-export const SETTINGS_STORAGE_KEY = 'arsip_kenanga_settings_v1';
+export const SETTINGS_STORAGE_KEY = 'arsip_kenanga_settings_v2';
 
 export function detectAndroidVersion(): number | null {
   if (typeof navigator === 'undefined') return null;
@@ -29,9 +29,9 @@ export function isLegacyLowEndDevice(): boolean {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   graphicsPreset: 'MEDIUM',
-  targetFps: 90,
+  targetFps: 120,
   renderScale: 0.85,
-  dustDensity: 0.5,
+  dustDensity: 0.4,
   scanlines: false,
   crtGlitch: false,
   windowBeams: true,
@@ -43,9 +43,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 export const LEGACY_ANDROID_SETTINGS: GameSettings = {
   graphicsPreset: 'LOW',
-  targetFps: 60,
+  targetFps: 120,
   renderScale: 0.65,
-  dustDensity: 0.15,
+  dustDensity: 0.1,
   scanlines: false,
   crtGlitch: false,
   windowBeams: false,
@@ -79,7 +79,7 @@ export const GRAPHICS_PRESETS: Record<
   },
   MEDIUM: {
     label: 'Sedang',
-    desc: 'Keseimbangan mulus antara ketajaman piksel dan performa 60–90 FPS.',
+    desc: 'Keseimbangan mulus 120 FPS antara ketajaman piksel dan performa semua peranti.',
     values: {
       renderScale: 0.85,
       dustDensity: 0.5,

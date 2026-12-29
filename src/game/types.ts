@@ -323,6 +323,7 @@ export interface HudSnapshot {
   jumpscareAlpha: number;
   redLightningAlpha: number;
   sanityDistortion: number;
+  doorTransitionAlpha: number;
   polaroidScore: number;
   pointerLocked: boolean;
   minimap: {

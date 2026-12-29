@@ -118,13 +118,21 @@ export function ControlHUD({
   stageH,
 }: ControlHUDProps) {
   const [selectedId, setSelectedId] = useState<ControlId>('joystick');
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const knobRef = useRef<HTMLDivElement | null>(null);
   const joyPointerId = useRef<number | null>(null);
   const joyCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const shellCacheRef = useRef<{
+    ox: number;
+    oy: number;
+    sw: number;
+    sh: number;
+    localW: number;
+    localH: number;
+  } | null>(null);
   const dragState = useRef<{ id: ControlId; pointerId: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const toLocalPoint = (clientX: number, clientY: number) => {
+  const captureShellMetrics = () => {
     const stageEl = rootRef.current?.parentElement ?? null;
     const shellEl = stageEl?.parentElement ?? null;
     const shellRect = shellEl?.getBoundingClientRect();
@@ -134,33 +142,46 @@ export function ControlHUD({
     const oy = shellRect ? shellRect.top : 0;
     const localW = stageW && stageW > 0 ? stageW : landscapeRotated ? sh : sw;
     const localH = stageH && stageH > 0 ? stageH : landscapeRotated ? sw : sh;
-    const px = clientX - ox;
-    const py = clientY - oy;
+    const m = { ox, oy, sw, sh, localW, localH };
+    shellCacheRef.current = m;
+    return m;
+  };
+
+  const toLocalPoint = (clientX: number, clientY: number, forceMeasure = false) => {
+    const m = !forceMeasure && shellCacheRef.current ? shellCacheRef.current : captureShellMetrics();
+    const px = clientX - m.ox;
+    const py = clientY - m.oy;
 
     if (landscapeRotated) {
-      const cx = px - sw / 2;
-      const cy = py - sh / 2;
+      const cx = px - m.sw / 2;
+      const cy = py - m.sh / 2;
       return {
-        x: cy + localW / 2,
-        y: -cx + localH / 2,
-        stageW: localW,
-        stageH: localH,
+        x: cy + m.localW / 2,
+        y: -cx + m.localH / 2,
+        stageW: m.localW,
+        stageH: m.localH,
       };
     }
 
     return {
-      x: px + (localW - sw) / 2,
-      y: py + (localH - sh) / 2,
-      stageW: localW,
-      stageH: localH,
+      x: px + (m.localW - m.sw) / 2,
+      y: py + (m.localH - m.sh) / 2,
+      stageW: m.localW,
+      stageH: m.localH,
     };
+  };
+
+  const setKnobTransform = (x: number, y: number) => {
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    }
   };
 
   // Stop joystick motion if screen leaves PLAYING
   useEffect(() => {
     if (editing) {
       onJoystick(0, 0);
-      setKnob({ x: 0, y: 0 });
+      setKnobTransform(0, 0);
       onSprintChange(false);
     }
   }, [editing, onJoystick, onSprintChange]);
@@ -169,6 +190,7 @@ export function ControlHUD({
     if (!editing) return;
     e.preventDefault();
     e.stopPropagation();
+    captureShellMetrics();
     setSelectedId(id);
     dragState.current = { id, pointerId: e.pointerId };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -196,7 +218,7 @@ export function ControlHUD({
     }
   };
 
-  // Virtual Joystick tracking
+  // Zero-re-render, zero-reflow Virtual Joystick tracking (direct GPU transform!)
   const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (editing) {
       handleEditPointerDown('joystick', e);
@@ -204,17 +226,23 @@ export function ControlHUD({
     }
     e.preventDefault();
     e.stopPropagation();
+    captureShellMetrics();
     const rect = e.currentTarget.getBoundingClientRect();
     const center = toLocalPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
     joyCenter.current = { x: center.x, y: center.y };
     joyPointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
     updateJoyFromPoint(e.clientX, e.clientY);
   };
 
   const updateJoyFromPoint = (clientX: number, clientY: number) => {
     const pt = toLocalPoint(clientX, clientY);
-    const maxR = 36 * layout.joystick.scale;
+    const scale = layout.joystick.scale;
+    const maxR = 36 * scale;
     const dx = pt.x - joyCenter.current.x;
     const dy = pt.y - joyCenter.current.y;
     const dist = Math.hypot(dx, dy);
@@ -222,8 +250,8 @@ export function ControlHUD({
     const angle = Math.atan2(dy, dx);
     const ox = Math.cos(angle) * clamped;
     const oy = Math.sin(angle) * clamped;
-    setKnob({ x: ox / layout.joystick.scale, y: oy / layout.joystick.scale });
-    const norm = dist < 6 ? 0 : clamped / maxR;
+    setKnobTransform(ox / scale, oy / scale);
+    const norm = dist < 2.5 ? 0 : clamped / maxR;
     onJoystick(Math.cos(angle) * norm, Math.sin(angle) * norm);
   };
 
@@ -243,7 +271,7 @@ export function ControlHUD({
     }
     if (joyPointerId.current === e.pointerId) {
       joyPointerId.current = null;
-      setKnob({ x: 0, y: 0 });
+      setKnobTransform(0, 0);
       onJoystick(0, 0);
     }
   };
@@ -404,9 +432,10 @@ export function ControlHUD({
         <div className="absolute bottom-2 w-1.5 h-1.5 bg-[#917ea0]/70" />
         <div className="absolute left-2 w-1.5 h-1.5 bg-[#917ea0]/70" />
         <div className="absolute right-2 w-1.5 h-1.5 bg-[#917ea0]/70" />
-        {/* Thumb knob */}
+        {/* Thumb knob (GPU-composited direct transform — zero React lag!) */}
         <div
-          style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
+          ref={knobRef}
+          style={{ transform: 'translate3d(0px, 0px, 0)', willChange: 'transform' }}
           className="w-12 h-12 rounded-full bg-[#362b3d] border-2 border-[#c7a169] shadow-[inset_0_2px_0_rgba(255,255,255,0.22),0_4px_10px_rgba(0,0,0,0.65)] flex items-center justify-center pointer-events-none"
         >
           <div className="w-3.5 h-3.5 rounded-full bg-[#d9a05b]/80" />

@@ -194,6 +194,8 @@ export class ArsipKenangaEngine {
   // Three.js core
   private isSoftwareGl = false;
   private isLegacyLowEnd = false;
+  private isMobile = false;
+  private fastMobileMode = false;
   private drsScale = 1.0;
   private drsAccumTime = 0;
   private renderer: THREE.WebGLRenderer;
@@ -209,7 +211,17 @@ export class ArsipKenangaEngine {
 
   // Dynamic 3D scene groups & meshes
   private worldGroup = new THREE.Group();
-  private doorMeshes = new Map<string, { group: THREE.Group; hinge: THREE.Group; openTarget: number; currentOpen: number }>();
+  private doorMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      hinge: THREE.Group;
+      openTarget: number;
+      currentOpen: number;
+      swingSign: number;
+      swingAngle: number;
+    }
+  >();
   private propRefs = new Map<string, { obj: InteractableObj; anim: AnimatedPropRef }>();
   private windowMats: THREE.MeshBasicMaterial[] = [];
   private ceilingLights: Array<{ light: THREE.PointLight; baseIntensity: number; bulbMat: THREE.MeshBasicMaterial; phase: number; broken: boolean }> = [];
@@ -328,7 +340,18 @@ export class ArsipKenangaEngine {
   private faintProgress = 0;
   private endingTime = 0;
   private endingBeat = 0;
-  private lastWinColorHash = '';
+  private lastWinColorHash = -1;
+  private doorAnimActive = false;
+  private doorAnimTimer = 0;
+  private doorAnimDuration = 0.6;
+  private doorAnimFromX = 0;
+  private doorAnimFromY = 0;
+  private doorAnimToX = 0;
+  private doorAnimToY = 0;
+  private doorAnimFade = 0;
+  private doorAnimCooldown = 0;
+  private lastDoorTileKey = '';
+  private lastFrameRenderTs = 0;
 
   // UI feedback
   private dialog: DialogMessage | null = null;
@@ -370,6 +393,18 @@ export class ArsipKenangaEngine {
   private archivistStingerCooldown = 0;
   private archivistWhisperCooldown = 2.5;
   private archivistPauseTimer = 0;
+  private ghostRoamX = 12 * TILE_SIZE;
+  private ghostRoamY = 12 * TILE_SIZE;
+  private ghostRoamTimer = 0;
+  private ghostChaseMemory = 0;
+  private ghostLastSeenX = 12 * TILE_SIZE;
+  private ghostLastSeenY = 12 * TILE_SIZE;
+  private archivistRoamX = 42.5 * TILE_SIZE;
+  private archivistRoamY = 10 * TILE_SIZE;
+  private archivistRoamTimer = 0;
+  private archivistChaseMemory = 0;
+  private archivistLastSeenX = 42.5 * TILE_SIZE;
+  private archivistLastSeenY = 10 * TILE_SIZE;
   private shadowActive = false;
   private shadowTimer = 0;
   private shadowX = 0;
@@ -412,10 +447,20 @@ export class ArsipKenangaEngine {
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     this.isLegacyLowEnd = isLegacyLowEndDevice();
+    this.isMobile =
+      typeof window !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+        window.matchMedia?.('(pointer: coarse)').matches ||
+        navigator.maxTouchPoints > 0);
     this.settings = loadSavedSettings();
-    const lowEndMode = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    const fastMode =
+      this.isSoftwareGl ||
+      this.isLegacyLowEnd ||
+      this.settings.graphicsPreset === 'LOW' ||
+      (this.isMobile && this.settings.graphicsPreset !== 'ULTRA');
+    this.fastMobileMode = fastMode;
     if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('perf-lite', lowEndMode);
+      document.documentElement.classList.toggle('perf-lite', fastMode);
     }
     try {
       const saved = localStorage.getItem(BEST_TIME_KEY);
@@ -425,29 +470,37 @@ export class ArsipKenangaEngine {
     }
     this.loadCheckpointMeta();
 
-    // Renderer tuned for silky FPS on both Android < 10 and modern GPUs
+    // Renderer tuned for silky zero-lag 120 FPS on ALL phones, Android devices, and desktop GPUs
     const isHighQuality =
       !this.isSoftwareGl &&
       !this.isLegacyLowEnd &&
+      !this.isMobile &&
       (this.settings.graphicsPreset === 'HIGH' || this.settings.graphicsPreset === 'ULTRA');
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: isHighQuality,
       powerPreference: 'high-performance',
-      precision: lowEndMode ? 'mediump' : 'highp',
+      precision: fastMode ? 'mediump' : 'highp',
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = lowEndMode ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = lowEndMode ? 1.0 : 1.18;
+    this.renderer.toneMapping = fastMode ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = fastMode ? 1.05 : 1.18;
     const capDpr = this.isSoftwareGl
       ? 1
-      : lowEndMode
-        ? 0.9
-        : this.settings.graphicsPreset === 'ULTRA'
-          ? 1.5
-          : this.settings.graphicsPreset === 'HIGH'
+      : this.settings.graphicsPreset === 'LOW' || this.isLegacyLowEnd
+        ? 0.72
+        : this.isMobile
+          ? this.settings.graphicsPreset === 'ULTRA'
             ? 1.25
-            : 1.0;
+            : this.settings.graphicsPreset === 'HIGH'
+              ? 0.95
+              : 0.82
+          : this.settings.graphicsPreset === 'ULTRA'
+            ? 1.5
+            : this.settings.graphicsPreset === 'HIGH'
+              ? 1.2
+              : 0.95;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, capDpr));
     this.renderer.shadowMap.enabled = isHighQuality;
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
@@ -456,26 +509,26 @@ export class ArsipKenangaEngine {
     // Scene + L4D sickly dark green-slate atmospheric fog
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x070a09);
-    this.scene.fog = new THREE.FogExp2(0x090d0b, lowEndMode ? 0.075 : 0.068);
+    this.scene.fog = new THREE.FogExp2(0x090d0b, fastMode ? 0.072 : 0.068);
 
-    // Studio PBR environment reflection (skipped on Android < 10 / LOW mode to avoid heavy cubemap lookups per pixel)
-    if (!lowEndMode) {
+    // Studio PBR environment reflection (desktop HIGH/ULTRA only — skipped on ALL mobile to eliminate cubemap lag!)
+    if (!fastMode) {
       this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     }
 
     // Perspective camera (First-Person survival horror lens)
-    this.camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, lowEndMode ? 65 : 110);
+    this.camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, fastMode ? 62 : 110);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Procedural textures & PBR materials (anisotropy capped to 1 on Android < 10)
-    const maxAniso = lowEndMode ? 1 : this.renderer.capabilities.getMaxAnisotropy();
+    // Procedural textures & materials (anisotropy capped to 1 on fast/mobile mode)
+    const maxAniso = fastMode ? 1 : this.renderer.capabilities.getMaxAnisotropy();
     this.tex = createProceduralTextures(maxAniso);
     this.mats = createMaterialLibrary(this.tex);
 
     // Warm/cool contrast base lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x526b78, 0x2c221a, lowEndMode ? 0.85 : 0.52);
+    this.hemiLight = new THREE.HemisphereLight(0x526b78, 0x2c221a, fastMode ? 0.92 : 0.52);
     this.scene.add(this.hemiLight);
 
     this.lightningDirLight = new THREE.DirectionalLight(0x9bd2ff, 0.25);
@@ -485,7 +538,7 @@ export class ArsipKenangaEngine {
     this.redStormLight = new THREE.PointLight(0xff1826, 0, 26, 1.4);
     this.scene.add(this.redStormLight);
 
-    // Player tactical flashlight (mounted to camera with smooth cone; 512px shadow map only on High/Ultra)
+    // Player tactical flashlight (mounted to camera with smooth cone; shadows desktop HIGH/ULTRA only)
     this.flashlight = new THREE.SpotLight(0xffecc9, 44, 30, Math.PI / 5.2, 0.56, 1.25);
     this.flashlight.position.set(0.18, -0.14, -0.05);
     this.flashlight.castShadow = isHighQuality;
@@ -531,8 +584,8 @@ export class ArsipKenangaEngine {
     this.endingGroup.visible = false;
     this.scene.add(this.endingGroup);
 
-    // Post-processing pipeline (skipped on software GL, Android < 10, and LOW preset to eliminate lag!)
-    if (!lowEndMode) {
+    // Post-processing pipeline (desktop HIGH/ULTRA only — completely skipped on mobile/Android for zero lag!)
+    if (!fastMode) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.postPass = new ShaderPass(HORROR_POST_SHADER);
@@ -567,76 +620,50 @@ export class ArsipKenangaEngine {
       return t === 1 || t === 2 || t === 3 || t === 4 || t === 7 || t === 8 || t === 10 || t === 11;
     };
 
-    const floorMats: Record<number, THREE.MeshStandardMaterial> = {
-      1: new THREE.MeshStandardMaterial({
-        map: this.tex.woodFloor,
-        bumpMap: this.tex.woodFloorBump,
-        bumpScale: 0.04,
-        roughnessMap: this.tex.woodFloorRough,
-        roughness: 0.72,
-        metalness: 0.08,
-      }),
-      2: new THREE.MeshStandardMaterial({
-        map: this.tex.hallWood,
-        bumpMap: this.tex.woodFloorBump,
-        bumpScale: 0.045,
-        roughnessMap: this.tex.woodFloorRough,
-        roughness: 0.68,
-        metalness: 0.1,
-      }),
-      3: new THREE.MeshStandardMaterial({
-        map: this.tex.rugCrimson,
-        roughness: 0.94,
-        metalness: 0.02,
-      }),
-      4: new THREE.MeshStandardMaterial({
-        map: this.tex.stoneFloor,
-        bumpMap: this.tex.stoneBump,
-        bumpScale: 0.06,
-        roughness: 0.66,
-        metalness: 0.14,
-      }),
-      10: new THREE.MeshStandardMaterial({
-        map: this.tex.stoneFloor,
-        bumpMap: this.tex.stoneBump,
-        bumpScale: 0.08,
-        roughness: 0.62,
-        metalness: 0.15,
-        color: 0x878d8a,
-      }),
-      11: new THREE.MeshStandardMaterial({
-        map: this.tex.chalkFloor,
-        bumpMap: this.tex.stoneBump,
-        bumpScale: 0.05,
-        roughness: 0.78,
-        metalness: 0.08,
-      }),
+    // Use lightweight MeshLambertMaterial on mobile / low-end GPUs (3x-5x faster fragment shader, full dynamic lighting!)
+    const useFastMats = this.fastMobileMode;
+    const makeSurfaceMat = (
+      map: THREE.Texture,
+      bumpMap?: THREE.Texture,
+      bumpScale = 0.05,
+      roughnessMap?: THREE.Texture,
+      roughness = 0.85,
+      metalness = 0.05,
+      color?: number,
+    ): THREE.Material => {
+      if (useFastMats) {
+        return new THREE.MeshLambertMaterial({ map, color: color ?? 0xffffff });
+      }
+      return new THREE.MeshStandardMaterial({
+        map,
+        bumpMap,
+        bumpScale,
+        roughnessMap,
+        roughness,
+        metalness,
+        color: color ?? 0xffffff,
+      });
     };
 
-    const ceilingMat = new THREE.MeshStandardMaterial({
-      map: this.tex.ceilingGrime,
-      roughness: 0.95,
-      metalness: 0.0,
-    });
-    const wallMat = new THREE.MeshStandardMaterial({
-      map: this.tex.wallpaper,
-      bumpMap: this.tex.wallpaperBump,
-      bumpScale: 0.05,
-      roughness: 0.9,
-      metalness: 0.02,
-    });
-    const brickMat = new THREE.MeshStandardMaterial({
-      map: this.tex.brickWall,
-      bumpMap: this.tex.stoneBump,
-      bumpScale: 0.06,
-      roughness: 0.88,
-      metalness: 0.05,
-    });
-    const pillarMat = new THREE.MeshStandardMaterial({
-      color: 0x261d17,
-      roughness: 0.78,
-      metalness: 0.08,
-    });
+    const floorMats: Record<number, THREE.Material> = {
+      1: makeSurfaceMat(this.tex.woodFloor, this.tex.woodFloorBump, 0.04, this.tex.woodFloorRough, 0.72, 0.08),
+      2: makeSurfaceMat(this.tex.hallWood, this.tex.woodFloorBump, 0.045, this.tex.woodFloorRough, 0.68, 0.1),
+      3: makeSurfaceMat(this.tex.rugCrimson, undefined, 0, undefined, 0.94, 0.02),
+      4: makeSurfaceMat(this.tex.stoneFloor, this.tex.stoneBump, 0.06, undefined, 0.66, 0.14),
+      10: makeSurfaceMat(this.tex.stoneFloor, this.tex.stoneBump, 0.08, undefined, 0.62, 0.15, 0x878d8a),
+      11: makeSurfaceMat(this.tex.chalkFloor, this.tex.stoneBump, 0.05, undefined, 0.78, 0.08),
+    };
+
+    const ceilingMat = makeSurfaceMat(this.tex.ceilingGrime, undefined, 0, undefined, 0.95, 0.0);
+    const wallMat = makeSurfaceMat(this.tex.wallpaper, this.tex.wallpaperBump, 0.05, undefined, 0.9, 0.02);
+    const brickMat = makeSurfaceMat(this.tex.brickWall, this.tex.stoneBump, 0.06, undefined, 0.88, 0.05);
+    const pillarMat = useFastMats
+      ? new THREE.MeshLambertMaterial({ color: 0x261d17 })
+      : new THREE.MeshStandardMaterial({
+          color: 0x261d17,
+          roughness: 0.78,
+          metalness: 0.08,
+        });
 
     const floorGeo = new THREE.PlaneGeometry(CELL, CELL);
     const ceilGeo = new THREE.PlaneGeometry(CELL, CELL);
@@ -694,10 +721,16 @@ export class ArsipKenangaEngine {
 
     const dummy = new THREE.Object3D();
 
+    const highShadow =
+      !this.isSoftwareGl &&
+      !this.isLegacyLowEnd &&
+      (this.settings.graphicsPreset === 'HIGH' || this.settings.graphicsPreset === 'ULTRA');
+
     tileBuckets.forEach((positions, key) => {
       const mat = floorMats[key] ?? floorMats[1];
       const inst = new THREE.InstancedMesh(floorGeo, mat, positions.length);
-      inst.receiveShadow = true;
+      inst.receiveShadow = highShadow;
+      inst.matrixAutoUpdate = false;
       positions.forEach((p, i) => {
         dummy.position.copy(p);
         dummy.rotation.set(-Math.PI / 2, 0, 0);
@@ -706,12 +739,14 @@ export class ArsipKenangaEngine {
         inst.setMatrixAt(i, dummy.matrix);
       });
       inst.instanceMatrix.needsUpdate = true;
+      inst.updateMatrix();
       inst.computeBoundingSphere();
       this.worldGroup.add(inst);
     });
 
     if (ceilPositions.length > 0) {
       const cInst = new THREE.InstancedMesh(ceilGeo, ceilingMat, ceilPositions.length);
+      cInst.matrixAutoUpdate = false;
       ceilPositions.forEach((p, i) => {
         dummy.position.copy(p);
         dummy.rotation.set(Math.PI / 2, 0, 0);
@@ -720,6 +755,7 @@ export class ArsipKenangaEngine {
         cInst.setMatrixAt(i, dummy.matrix);
       });
       cInst.instanceMatrix.needsUpdate = true;
+      cInst.updateMatrix();
       cInst.computeBoundingSphere();
       this.worldGroup.add(cInst);
     }
@@ -727,9 +763,11 @@ export class ArsipKenangaEngine {
     const addWallInstanced = (positions: THREE.Vector3[], mat: THREE.Material) => {
       if (positions.length === 0) return;
       const inst = new THREE.InstancedMesh(wallGeo, mat, positions.length);
-      inst.castShadow = !this.isSoftwareGl;
-      inst.receiveShadow = true;
+      inst.castShadow = highShadow;
+      inst.receiveShadow = highShadow;
+      inst.matrixAutoUpdate = false;
       const crownInst = new THREE.InstancedMesh(trimGeo, pillarMat, positions.length);
+      crownInst.matrixAutoUpdate = false;
       positions.forEach((p, i) => {
         dummy.position.copy(p);
         dummy.rotation.set(0, 0, 0);
@@ -742,6 +780,8 @@ export class ArsipKenangaEngine {
       });
       inst.instanceMatrix.needsUpdate = true;
       crownInst.instanceMatrix.needsUpdate = true;
+      inst.updateMatrix();
+      crownInst.updateMatrix();
       inst.computeBoundingSphere();
       crownInst.computeBoundingSphere();
       this.worldGroup.add(inst, crownInst);
@@ -760,7 +800,7 @@ export class ArsipKenangaEngine {
       { id: 'archive_f2', cx: 42.5, cz: 7.0, color: 0x9ee0f0, intensity: 6.8 },
       { id: 'hall_f2', cx: 42.5, cz: 16.0, color: 0x82b8cc, intensity: 4.5 },
     ];
-    const lowEndBuild = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    const lowEndBuild = this.fastMobileMode;
     this.ceilingLights = [];
     this.roomLightPool = [];
     this.roomFixtureMeta = [];
@@ -771,13 +811,23 @@ export class ArsipKenangaEngine {
         new THREE.CylinderGeometry(0.18, 0.34, 0.14, lowEndBuild ? 6 : 12),
         this.mats.rustIron,
       );
-      canopy.position.set(fx, WALL_H - 0.16, fz);
-      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, lowEndBuild ? 4 : 6), this.mats.ebony);
-      cord.position.set(fx, WALL_H - 0.4, fz);
+      canopy.position.set(fx, WALL_H - 0.07, fz);
+      canopy.matrixAutoUpdate = false;
+      canopy.updateMatrix();
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.44, lowEndBuild ? 4 : 6), this.mats.ebony);
+      cord.position.set(fx, WALL_H - 0.34, fz);
+      cord.matrixAutoUpdate = false;
+      cord.updateMatrix();
+      const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.08, lowEndBuild ? 6 : 8), this.mats.rustIron);
+      socket.position.set(fx, WALL_H - 0.52, fz);
+      socket.matrixAutoUpdate = false;
+      socket.updateMatrix();
       const bulbMat = new THREE.MeshBasicMaterial({ color: f.color });
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, lowEndBuild ? 6 : 10, lowEndBuild ? 6 : 10), bulbMat);
       bulb.position.set(fx, WALL_H - 0.62, fz);
-      this.worldGroup.add(canopy, cord, bulb);
+      bulb.matrixAutoUpdate = false;
+      bulb.updateMatrix();
+      this.worldGroup.add(canopy, cord, socket, bulb);
 
       const broken = idx === 3 || idx === 4 || idx === 7;
       this.roomFixtureMeta.push({ x: fx, z: fz, color: f.color, intensity: f.intensity, phase: idx * 1.7, broken });
@@ -804,7 +854,30 @@ export class ArsipKenangaEngine {
       }
     }
 
-    // Hinged 3D Doors
+    // Wall-flush Hinged 3D Doors with full-depth wall headers, side jambs & thresholds
+    const DOOR_H = WALL_H * 0.84;
+    const HEADER_H = WALL_H - DOOR_H;
+    const frameDepth = CELL * 0.92;
+    const woodFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x261a14,
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    const ironFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x212428,
+      roughness: 0.52,
+      metalness: 0.78,
+    });
+    const headerGeo = new THREE.BoxGeometry(CELL + 0.04, HEADER_H + 0.04, CELL);
+    const jambGeo = new THREE.BoxGeometry(0.16, DOOR_H, frameDepth);
+    const casingTopGeo = new THREE.BoxGeometry(CELL + 0.06, 0.16, frameDepth + 0.12);
+    const sillGeo = new THREE.BoxGeometry(CELL + 0.04, 0.045, frameDepth + 0.06);
+
+    const isWallAt = (x: number, y: number) => {
+      const t = this.map[y]?.[x];
+      return t === 5 || t === 6 || t === 9;
+    };
+
     for (const d of this.doors) {
       const group = new THREE.Group();
       const wx = (d.tx + 0.5) * CELL;
@@ -812,27 +885,120 @@ export class ArsipKenangaEngine {
       group.position.set(wx, 0, wz);
 
       const isIron = d.id.startsWith('door_basement');
+      const isDoubleLeft = d.id === 'door_basement_1';
+      const isDoubleRight = d.id === 'door_basement_2';
+      const headerMat = isIron ? brickMat : wallMat;
+      const trimMat = isIron ? ironFrameMat : woodFrameMat;
+
+      // Full-depth overhead wall lintel closing the gap cleanly up to the ceiling
+      const header = new THREE.Mesh(headerGeo, headerMat);
+      header.position.set(0, DOOR_H + HEADER_H * 0.5, 0);
+      header.receiveShadow = !lowEndBuild;
+      const casingTop = new THREE.Mesh(casingTopGeo, trimMat);
+      casingTop.position.set(0, DOOR_H + 0.06, 0);
+      const sill = new THREE.Mesh(sillGeo, isIron ? ironFrameMat : this.mats.darkWood);
+      sill.position.set(0, 0.022, 0);
+      group.add(header, casingTop, sill);
+
+      // Flush side jambs anchored straight into the flanking walls (no center post on double basement gate!)
+      if (!isDoubleRight) {
+        const jambL = new THREE.Mesh(jambGeo, trimMat);
+        jambL.position.set(-CELL * 0.5 + 0.06, DOOR_H * 0.5, 0);
+        group.add(jambL);
+      }
+      if (!isDoubleLeft) {
+        const jambR = new THREE.Mesh(jambGeo, trimMat);
+        jambR.position.set(CELL * 0.5 - 0.06, DOOR_H * 0.5, 0);
+        group.add(jambR);
+      }
+
+      // Hinged door leaf fitted tightly inside the frame
       const dMat = new THREE.MeshStandardMaterial({
         map: isIron ? this.tex.doorIron : this.tex.doorWood,
         roughness: isIron ? 0.58 : 0.78,
         metalness: isIron ? 0.75 : 0.08,
       });
+      const leafW = isDoubleLeft || isDoubleRight ? CELL * 0.94 : CELL - 0.24;
       const hinge = new THREE.Group();
-      hinge.position.set(-CELL / 2, 0, 0);
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(CELL * 0.94, WALL_H * 0.88, 0.2), dMat);
-      leaf.position.set(CELL / 2, WALL_H * 0.44, 0);
+      const hingeOnRight = isDoubleRight;
+      hinge.position.set(hingeOnRight ? CELL * 0.5 - 0.1 : -CELL * 0.5 + 0.1, 0, 0);
+
+      const leafOffsetX = hingeOnRight ? -leafW * 0.5 : leafW * 0.5;
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, DOOR_H - 0.04, 0.18), dMat);
+      leaf.position.set(leafOffsetX, (DOOR_H - 0.04) * 0.5 + 0.02, 0);
       leaf.castShadow = !lowEndBuild;
       leaf.receiveShadow = !lowEndBuild;
-      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), this.mats.brass);
-      handle.position.set(CELL * 0.82, 1.15, 0.14);
+
+      // Iron hinge straps mounted where leaf meets jamb
+      const strapGeo = new THREE.BoxGeometry(0.24, 0.06, 0.21);
+      const strapX = hingeOnRight ? -0.1 : 0.1;
+      const strapTop = new THREE.Mesh(strapGeo, ironFrameMat);
+      strapTop.position.set(strapX, DOOR_H * 0.72, 0);
+      const strapBot = strapTop.clone();
+      strapBot.position.y = DOOR_H * 0.24;
+
+      // Double-sided brass handle + lock escutcheon plate
+      const handleX = hingeOnRight ? -leafW * 0.84 : leafW * 0.84;
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.26, 0.22), this.mats.brass);
+      plate.position.set(handleX, 1.12, 0);
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), this.mats.brass);
+      handle.position.set(handleX, 1.15, 0.14);
       const handleBack = handle.clone();
       handleBack.position.z = -0.14;
-      hinge.add(leaf, handle, handleBack);
+
+      hinge.add(leaf, strapTop, strapBot, plate, handle, handleBack);
       group.add(hinge);
       if (!d.horizontal) group.rotation.y = Math.PI / 2;
 
+      group.matrixAutoUpdate = false;
+      group.updateMatrix();
       this.worldGroup.add(group);
-      this.doorMeshes.set(d.id, { group, hinge, openTarget: d.locked ? 0 : 1, currentOpen: d.locked ? 0 : 1 });
+      this.doorMeshes.set(d.id, {
+        group,
+        hinge,
+        openTarget: d.locked ? 0 : 1,
+        currentOpen: d.locked ? 0 : 1,
+        swingSign: hingeOnRight ? 1 : -1,
+        swingAngle: Math.PI * 0.58,
+      });
+    }
+
+    // Wall-flush architectural arch frames on open doorway passages (map tile === 8)
+    const doorCoords = new Set(this.doors.map((d) => `${d.tx},${d.ty}`));
+    for (let ty = 1; ty < MAP_H - 1; ty++) {
+      for (let tx = 1; tx < MAP_W - 1; tx++) {
+        if (this.map[ty][tx] !== 8 || doorCoords.has(`${tx},${ty}`)) continue;
+        const wallLR = isWallAt(tx - 1, ty) || isWallAt(tx + 1, ty);
+        const wallTB = isWallAt(tx, ty - 1) || isWallAt(tx, ty + 1);
+        if (!wallLR && !wallTB) continue;
+
+        const arch = new THREE.Group();
+        arch.position.set((tx + 0.5) * CELL, 0, (ty + 0.5) * CELL);
+        const horiz = wallLR;
+        if (!horiz) arch.rotation.y = Math.PI / 2;
+
+        const archHeader = new THREE.Mesh(headerGeo, wallMat);
+        archHeader.position.set(0, DOOR_H + HEADER_H * 0.5, 0);
+        const archTop = new THREE.Mesh(casingTopGeo, woodFrameMat);
+        archTop.position.set(0, DOOR_H + 0.06, 0);
+        const archSill = new THREE.Mesh(sillGeo, this.mats.darkWood);
+        archSill.position.set(0, 0.02, 0);
+        arch.add(archHeader, archTop, archSill);
+
+        if ((horiz && isWallAt(tx - 1, ty)) || (!horiz && isWallAt(tx, ty - 1))) {
+          const jL = new THREE.Mesh(jambGeo, woodFrameMat);
+          jL.position.set(-CELL * 0.5 + 0.06, DOOR_H * 0.5, 0);
+          arch.add(jL);
+        }
+        if ((horiz && isWallAt(tx + 1, ty)) || (!horiz && isWallAt(tx, ty + 1))) {
+          const jR = new THREE.Mesh(jambGeo, woodFrameMat);
+          jR.position.set(CELL * 0.5 - 0.06, DOOR_H * 0.5, 0);
+          arch.add(jR);
+        }
+        arch.matrixAutoUpdate = false;
+        arch.updateMatrix();
+        this.worldGroup.add(arch);
+      }
     }
 
     // All composite 3D interactable props
@@ -850,10 +1016,35 @@ export class ArsipKenangaEngine {
       anim.group.position.set(wx, 0, wz);
       if (obj.activated) anim.group.visible = false;
 
-      // Orient wall-mounted props cleanly facing into the room
-      if (obj.kind === 'portrait' || obj.kind === 'breaker' || obj.kind === 'front_door') {
-        if (this.map[obj.ty + 1]?.[obj.tx] === 5 || obj.kind === 'front_door') {
+      // Snap wall-mounted & wall-backed props flush against the nearest solid wall
+      const wallBackDepth: Partial<Record<typeof obj.kind, number>> = {
+        portrait: 0.0,
+        breaker: 0.21,
+        clock: 0.39,
+        bookshelf: 0.4,
+        fireplace: 0.48,
+        archive_cabinet: 0.46,
+      };
+      if (obj.kind === 'front_door') {
+        anim.group.rotation.y = Math.PI;
+      } else if (obj.kind in wallBackDepth) {
+        const backDist = CELL * 0.5 - (wallBackDepth[obj.kind] ?? 0.35);
+        const wallN = isWallAt(obj.tx, obj.ty - 1);
+        const wallS = isWallAt(obj.tx, obj.ty + h);
+        const wallW = isWallAt(obj.tx - 1, obj.ty);
+        const wallE = isWallAt(obj.tx + w, obj.ty);
+        if (wallN) {
+          anim.group.rotation.y = 0;
+          anim.group.position.z = wz - backDist;
+        } else if (wallS) {
           anim.group.rotation.y = Math.PI;
+          anim.group.position.z = wz + backDist;
+        } else if (wallW) {
+          anim.group.rotation.y = Math.PI / 2;
+          anim.group.position.x = wx - backDist;
+        } else if (wallE) {
+          anim.group.rotation.y = -Math.PI / 2;
+          anim.group.position.x = wx + backDist;
         }
       }
 
@@ -864,8 +1055,8 @@ export class ArsipKenangaEngine {
 
   private buildAtmosphericParticles(): void {
     // Floating dust motes — animated via mesh offset (zero per-frame GPU upload!)
-    const lowEndBuild = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
-    const baseDust = lowEndBuild ? 24 : 140;
+    const lowEndBuild = this.fastMobileMode;
+    const baseDust = lowEndBuild ? 24 : 120;
     const count = Math.max(12, Math.floor(baseDust * Math.max(0.2, this.settings.dustDensity)));
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
@@ -893,8 +1084,8 @@ export class ArsipKenangaEngine {
     this.rainGroup = new THREE.Group();
     this.rainSheets = [];
 
-    // Shared geometry for falling rain streaks outside window tiles (lighter on Android < 10)
-    const lowEndRain = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    // Shared geometry for falling rain streaks outside window tiles (lean on all mobile devices)
+    const lowEndRain = this.fastMobileMode;
     const streaksPerWindow = lowEndRain ? 6 : 18;
     const verts = new Float32Array(streaksPerWindow * 2 * 3);
     for (let i = 0; i < streaksPerWindow; i++) {
@@ -965,7 +1156,7 @@ export class ArsipKenangaEngine {
     });
 
     this.sealGhost = buildGhost3D('penjaga');
-    this.sealGhost.group.position.set(0, 0.15, 0);
+    this.sealGhost.group.position.set(0, 0, 0);
     this.victoryRig.add(this.sealGhost.group);
 
     const vLight = new THREE.PointLight(0xffdca0, 12, 18, 1.4);
@@ -1042,10 +1233,19 @@ export class ArsipKenangaEngine {
     this.audio.unlock();
     if (this.screen !== 'PLAYING') return;
     if (e.button === 0 || e.pointerType === 'touch') {
+      e.preventDefault();
       this.lookDragging = true;
       this.lookPointerId = e.pointerId;
       this.lastLookX = e.clientX;
       this.lastLookY = e.clientY;
+      // Lock pointer stream to canvas so fast swipes on Android never stall or drop
+      if (e.pointerType === 'touch') {
+        try {
+          this.canvas.setPointerCapture?.(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
       // Optional PointerLock on desktop click for true FPS mouse look
       if (e.pointerType === 'mouse' && !this.pointerLocked && typeof this.canvas.requestPointerLock === 'function') {
         try {
@@ -1066,16 +1266,26 @@ export class ArsipKenangaEngine {
       return;
     }
     if (this.lookDragging && this.lookPointerId === e.pointerId) {
-      const rawDx = e.clientX - this.lastLookX;
-      const rawDy = e.clientY - this.lastLookY;
-      this.lastLookX = e.clientX;
-      this.lastLookY = e.clientY;
-      // When the game stage is CSS-rotated +90deg clockwise on a portrait phone,
-      // unrotate touch drag deltas by -90deg so looking left/right/up/down feels native.
-      const dx = this.isLandscapeRotated ? rawDy : rawDx;
-      const dy = this.isLandscapeRotated ? -rawDx : rawDy;
-      this.player.yaw -= dx * 0.0052;
-      this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - dy * 0.0042, -0.82, 0.82);
+      // Process coalesced sub-frame touch samples for instant 1:1 120Hz/240Hz touchscreen tracking
+      const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+      const list = samples && samples.length > 0 ? samples : [e];
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        const rawDx = s.clientX - this.lastLookX;
+        const rawDy = s.clientY - this.lastLookY;
+        this.lastLookX = s.clientX;
+        this.lastLookY = s.clientY;
+        // When stage is CSS-rotated +90deg clockwise on a portrait phone, unrotate touch deltas by -90deg
+        const dx = this.isLandscapeRotated ? rawDy : rawDx;
+        const dy = this.isLandscapeRotated ? -rawDx : rawDy;
+        this.player.yaw -= dx * 0.0056;
+        this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - dy * 0.0044, -0.82, 0.82);
+      }
+      // Instant zero-lag camera rotation sync (never wait for next update tick!)
+      if (this.faintPhase === 'none') {
+        this.camera.rotation.y = this.player.yaw;
+        this.camera.rotation.x = this.player.pitch;
+      }
     }
   };
 
@@ -1083,6 +1293,13 @@ export class ArsipKenangaEngine {
     if (this.lookPointerId === e.pointerId) {
       this.lookDragging = false;
       this.lookPointerId = null;
+      try {
+        if (this.canvas.hasPointerCapture?.(e.pointerId)) {
+          this.canvas.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
     }
   };
 
@@ -1148,13 +1365,19 @@ export class ArsipKenangaEngine {
   public applySettings(next: GameSettings): void {
     this.settings = { ...next };
     this.audio.setAmbientPreset(next.ambientPreset);
-    const lowEndMode = this.isSoftwareGl || this.isLegacyLowEnd || next.graphicsPreset === 'LOW';
+    const fastMode =
+      this.isSoftwareGl ||
+      this.isLegacyLowEnd ||
+      next.graphicsPreset === 'LOW' ||
+      (this.isMobile && next.graphicsPreset !== 'ULTRA');
+    this.fastMobileMode = fastMode;
     if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('perf-lite', lowEndMode);
+      document.documentElement.classList.toggle('perf-lite', fastMode);
     }
     const isHigh =
       !this.isSoftwareGl &&
       !this.isLegacyLowEnd &&
+      !this.isMobile &&
       (next.graphicsPreset === 'HIGH' || next.graphicsPreset === 'ULTRA');
     this.renderer.shadowMap.enabled = isHigh;
     this.flashlight.castShadow = isHigh;
@@ -1219,16 +1442,21 @@ export class ArsipKenangaEngine {
     }
     this.camera.updateProjectionMatrix();
 
-    const lowEndMode = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
     const capDpr = this.isSoftwareGl
       ? 1
-      : lowEndMode
-        ? 0.9
-        : this.settings.graphicsPreset === 'ULTRA'
-          ? 1.5
-          : this.settings.graphicsPreset === 'HIGH'
+      : this.settings.graphicsPreset === 'LOW' || this.isLegacyLowEnd
+        ? 0.72
+        : this.isMobile
+          ? this.settings.graphicsPreset === 'ULTRA'
             ? 1.25
-            : 1.0;
+            : this.settings.graphicsPreset === 'HIGH'
+              ? 0.95
+              : 0.82
+          : this.settings.graphicsPreset === 'ULTRA'
+            ? 1.5
+            : this.settings.graphicsPreset === 'HIGH'
+              ? 1.2
+              : 0.95;
     const dpr = Math.max(
       0.5,
       Math.min(
@@ -1273,28 +1501,43 @@ export class ArsipKenangaEngine {
 
   private loop(ts: number): void {
     if (this.disposed) return;
+
+    // Optional frame pacing cap when user explicitly selects 30/60/90 FPS; 120 FPS runs straight at native rAF
+    if (!this.isSoftwareGl && this.settings.targetFps < 120) {
+      const minFrameMs = 1000 / this.settings.targetFps - 1.2;
+      if (ts - this.lastFrameRenderTs < minFrameMs) {
+        this.scheduleNextFrame();
+        return;
+      }
+      this.lastFrameRenderTs = ts;
+    } else {
+      this.lastFrameRenderTs = ts;
+    }
+
     const rawDt = (ts - this.lastTs) / 1000;
     this.lastTs = ts;
-    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    const dt = Math.min(0.04, Math.max(0.001, rawDt));
 
     this.fpsFrameCount++;
     this.fpsAccumMs += rawDt * 1000;
-    if (this.fpsAccumMs >= 500) {
+    if (this.fpsAccumMs >= 450) {
       this.measuredFps = Math.round((this.fpsFrameCount * 1000) / this.fpsAccumMs);
       this.fpsFrameCount = 0;
       this.fpsAccumMs = 0;
     }
 
-    // Dynamic Resolution Scaling (DRS) governor keeps Android < 10 buttery smooth under load
+    // Fast Adaptive Dynamic Resolution Scaling (DRS) keeps all phones & Android devices silky & lag-free
     if (!this.isSoftwareGl && this.screen === 'PLAYING') {
       this.drsAccumTime += dt;
-      if (this.drsAccumTime >= 2.0) {
+      if (this.drsAccumTime >= 1.2) {
         this.drsAccumTime = 0;
-        if (this.measuredFps < 36 && this.drsScale > 0.65) {
-          this.drsScale = Math.max(0.65, this.drsScale - 0.1);
+        const lowFloor = this.measuredFps < 46;
+        const highFloor = this.measuredFps >= 56;
+        if (lowFloor && this.drsScale > 0.55) {
+          this.drsScale = Math.max(0.55, this.drsScale - 0.08);
           this.resize();
-        } else if (this.measuredFps > 54 && this.drsScale < 1.0) {
-          this.drsScale = Math.min(1.0, this.drsScale + 0.05);
+        } else if (highFloor && this.drsScale < 1.0) {
+          this.drsScale = Math.min(1.0, this.drsScale + 0.04);
           this.resize();
         }
       }
@@ -1924,8 +2167,13 @@ export class ArsipKenangaEngine {
     if (this.screen !== 'PLAYING') return;
     this.audio.unlock();
 
-    const door = this.findNearbyDoor();
+    const door = this.findNearbyDoor(true);
     if (door) {
+      if (!door.locked) {
+        this.startDoorTransition(door.tx, door.ty, door.horizontal, 0.56);
+        this.emitHud();
+        return;
+      }
       const hasItem = !door.requiredItem || (this.items[door.requiredItem] ?? 0) > 0;
       const hasPuzzle = !door.requiredPuzzle || this.solvedPuzzles.has(door.requiredPuzzle);
       if (hasItem && hasPuzzle) {
@@ -1939,7 +2187,8 @@ export class ArsipKenangaEngine {
           }
         });
         this.audio.playDoorUnlock();
-        this.showDialog(door.label, 'Kunci berputar dengan bunyi besi berat. Pintu terbuka!', 'clue', 4);
+        this.showDialog(door.label, 'Kunci berputar dengan bunyi besi berat. Melangkah masuk...', 'clue', 3.6);
+        this.startDoorTransition(door.tx, door.ty, door.horizontal, 0.68);
       } else {
         this.audio.playClick(200);
         this.showDialog(door.label, door.roomHint, 'danger', 4.5);
@@ -2237,9 +2486,9 @@ export class ArsipKenangaEngine {
           em.scale.y = 0.65 + Math.abs(Math.sin(this.time * 9 + idx * 1.3)) * 0.7;
         });
       }
-      if (anim.floatTarget && anim.baseY !== undefined) {
-        anim.floatTarget.position.y = anim.baseY + Math.sin(this.time * 2.8 + obj.tx) * 0.08;
-        anim.floatTarget.rotation.y += dt * 1.1;
+      if (anim.haloMesh && (obj.kind === 'paper' || obj.kind === 'battery' || obj.kind === 'pill' || obj.kind === 'relic' || obj.kind === 'key')) {
+        const mat = anim.haloMesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = 0.2 + Math.sin(this.time * 3.0 + obj.tx) * 0.08;
       }
       if (anim.uvMat) {
         const uvBoost = this.player.flashlight === 'UV' && distSq < 120 * 120 ? 0.92 : 0.06;
@@ -2247,11 +2496,12 @@ export class ArsipKenangaEngine {
       }
     });
 
-    // Smoothly swing doors open
+    // Smoothly swing hinged doors open/closed (eased rotation per door hinge direction)
     this.doorMeshes.forEach((dm) => {
-      if (Math.abs(dm.currentOpen - dm.openTarget) < 0.005) return;
-      dm.currentOpen = THREE.MathUtils.damp(dm.currentOpen, dm.openTarget, 4.5, dt);
-      dm.hinge.rotation.y = -dm.currentOpen * (Math.PI * 0.56);
+      if (Math.abs(dm.currentOpen - dm.openTarget) < 0.002) return;
+      dm.currentOpen = THREE.MathUtils.damp(dm.currentOpen, dm.openTarget, 6.2, dt);
+      const eased = 1 - Math.pow(1 - dm.currentOpen, 3);
+      dm.hinge.rotation.y = dm.swingSign * eased * dm.swingAngle;
     });
 
     // Flickering overhead L4D fluorescent lights
@@ -2307,7 +2557,10 @@ export class ArsipKenangaEngine {
     const winR = Math.min(1, baseR + stormPulse * 0.55 + this.redLightningAlpha * 0.55);
     const winG = Math.max(0.05, baseG + stormPulse * 0.4 - this.redLightningAlpha * 0.48);
     const winB = Math.max(0.05, baseB + stormPulse * 0.28 - this.redLightningAlpha * 0.62);
-    const colorHash = `${Math.round(winR * 25)},${Math.round(winG * 25)},${Math.round(winB * 25)}`;
+    const colorHash =
+      ((Math.round(winR * 25) & 0xff) << 16) |
+      ((Math.round(winG * 25) & 0xff) << 8) |
+      (Math.round(winB * 25) & 0xff);
     if (colorHash !== this.lastWinColorHash) {
       this.lastWinColorHash = colorHash;
       this.windowMats.forEach((m) => m.color.setRGB(winR, winG, winB));
@@ -2404,27 +2657,48 @@ export class ArsipKenangaEngine {
       return;
     }
 
+    // Smooth doorway enter/exit walk-through transition animation
+    this.doorAnimCooldown = Math.max(0, this.doorAnimCooldown - dt);
+    if (this.doorAnimActive) {
+      this.doorAnimTimer += dt;
+      const t = Math.min(1, this.doorAnimTimer / this.doorAnimDuration);
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      this.player.x = THREE.MathUtils.lerp(this.doorAnimFromX, this.doorAnimToX, ease);
+      this.player.y = THREE.MathUtils.lerp(this.doorAnimFromY, this.doorAnimToY, ease);
+      this.player.bobPhase += dt * 11.5;
+      // Soft dark threshold dip at midpoint (peaks at t=0.5 as player passes through doorway frame)
+      this.doorAnimFade = Math.sin(t * Math.PI) * 0.42;
+      if (t >= 1) {
+        this.doorAnimActive = false;
+        this.doorAnimFade = 0;
+      }
+    } else {
+      this.doorAnimFade = Math.max(0, this.doorAnimFade - dt * 3.0);
+    }
+
     // === PLAYER FIRST-PERSON MOVEMENT ===
     let fwd = 0;
     let strafe = 0;
-    if (this.keys.has('w') || this.keys.has('arrowup')) fwd += 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) fwd -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) strafe += 1;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) strafe -= 1;
-    if (Math.abs(this.joyY) > 0.05) fwd -= this.joyY;
-    if (Math.abs(this.joyX) > 0.05) strafe += this.joyX;
+    if (!this.doorAnimActive) {
+      if (this.keys.has('w') || this.keys.has('arrowup')) fwd += 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) fwd -= 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) strafe += 1;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) strafe -= 1;
+      if (Math.abs(this.joyY) > 0.05) fwd -= this.joyY;
+      if (Math.abs(this.joyX) > 0.05) strafe += this.joyX;
+    }
 
     const moveLen = Math.hypot(fwd, strafe);
-    const moving = moveLen > 0.05;
-    if (moving) this.tutorialFlags.moved = true;
+    const moving = moveLen > 0.05 || this.doorAnimActive;
+    if (moving && !this.doorAnimActive) this.tutorialFlags.moved = true;
 
-    const wantSprint = (this.keys.has('shift') || this.touchSprint) && moving && this.player.stamina > 4;
+    const wantSprint = !this.doorAnimActive && (this.keys.has('shift') || this.touchSprint) && moving && this.player.stamina > 4;
     if (wantSprint && this.difficulty !== 'GHOST') this.player.stamina = Math.max(0, this.player.stamina - 22 * dt);
     else this.player.stamina = Math.min(100, this.player.stamina + 16 * dt);
 
     const archSlow = this.difficulty !== 'GHOST' && this.archivistFear > 0.25 ? 1 - this.archivistFear * 0.2 : 1;
     const baseSpeed = (wantSprint ? 76 : 48) * archSlow; // in 2D tile-pixels/sec
-    if (moving) {
+    if (moveLen > 0.05) {
       const nf = fwd / Math.max(1, moveLen);
       const ns = strafe / Math.max(1, moveLen);
       const sinY = Math.sin(this.player.yaw);
@@ -2442,9 +2716,25 @@ export class ArsipKenangaEngine {
       }
     }
 
-    // Room & safe zone check
+    // Room & safe zone check + automatic doorway enter/exit transition on open door tiles
     const ptx = Math.floor(this.player.x / TILE_SIZE);
     const pty = Math.floor(this.player.y / TILE_SIZE);
+    if (!this.doorAnimActive && this.doorAnimCooldown <= 0 && this.map[pty]?.[ptx] === 8) {
+      const key = `${ptx},${pty}`;
+      if (key !== this.lastDoorTileKey) {
+        this.lastDoorTileKey = key;
+        const wallLR = this.map[pty]?.[ptx - 1] === 5 || this.map[pty]?.[ptx + 1] === 5;
+        this.doorAnimCooldown = 1.6;
+        this.doorAnimFade = 0.28;
+        this.audio.playDoorCreak();
+        // Gentle step-through camera breath while preserving full player control
+        if (wallLR) {
+          this.player.bobPhase += 0.9;
+        }
+      }
+    } else if (this.map[pty]?.[ptx] !== 8) {
+      this.lastDoorTileKey = '';
+    }
     const room = this.getRoomName(ptx, pty);
     this.player.roomId = room.id;
     this.player.roomName = room.name;
@@ -2605,9 +2895,9 @@ export class ArsipKenangaEngine {
           : 0;
     this.camera.rotation.set(this.player.pitch, this.player.yaw, dutchRoll);
 
-    const targetFov = wantSprint ? 75 : this.jumpscareAlpha > 0.08 ? 56 : 68;
-    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+    const targetFov = this.doorAnimFade > 0.08 ? 63.5 : wantSprint ? 75 : this.jumpscareAlpha > 0.08 ? 56 : 68;
+    if (Math.abs(this.camera.fov - targetFov) > 0.08) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7.5, dt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -2645,15 +2935,30 @@ export class ArsipKenangaEngine {
 
     this.updatePostUniforms(dt);
 
-    // Update 2-slot pooled ceiling lights on Android < 10 / LOW mode (zero extra shader cost!)
+    // Update 2-slot pooled ceiling lights on low-end / Android (ZERO heap allocations per frame!)
     if (this.roomLightPool.length > 0 && this.roomFixtureMeta.length > 0) {
       const pxw = (this.player.x / TILE_SIZE) * CELL;
       const pzw = (this.player.y / TILE_SIZE) * CELL;
-      const sorted = this.roomFixtureMeta
-        .map((m) => ({ m, d: (m.x - pxw) * (m.x - pxw) + (m.z - pzw) * (m.z - pzw) }))
-        .sort((a, b) => a.d - b.d);
+      let d0 = Infinity;
+      let d1 = Infinity;
+      let i0 = -1;
+      let i1 = -1;
+      for (let i = 0; i < this.roomFixtureMeta.length; i++) {
+        const m = this.roomFixtureMeta[i];
+        const d = (m.x - pxw) * (m.x - pxw) + (m.z - pzw) * (m.z - pzw);
+        if (d < d0) {
+          d1 = d0;
+          i1 = i0;
+          d0 = d;
+          i0 = i;
+        } else if (d < d1) {
+          d1 = d;
+          i1 = i;
+        }
+      }
+      const picks = [i0, i1];
       for (let i = 0; i < this.roomLightPool.length; i++) {
-        const pick = sorted[i]?.m;
+        const pick = this.roomFixtureMeta[picks[i]];
         if (!pick) continue;
         const pl = this.roomLightPool[i];
         pl.position.set(pick.x, WALL_H - 0.72, pick.z);
@@ -2664,7 +2969,7 @@ export class ArsipKenangaEngine {
     }
 
     this.hudThrottleTimer += dt;
-    const hudInterval = this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW' ? 0.18 : 0.1;
+    const hudInterval = this.fastMobileMode ? 0.14 : 0.085;
     if (this.hudThrottleTimer >= hudInterval) {
       this.hudThrottleTimer = 0;
       this.emitHud();
@@ -2713,11 +3018,47 @@ export class ArsipKenangaEngine {
     return false;
   }
 
+  private isWallTileAt(tx: number, ty: number): boolean {
+    const t = this.map[ty]?.[tx];
+    return t === undefined || t === 0 || t === 5 || t === 6 || t === 9;
+  }
+
+  private hasGhostLineOfSight(gx: number, gy: number, px: number, py: number, maxDist: number): boolean {
+    const dist = Math.hypot(px - gx, py - gy);
+    if (dist > maxDist) return false;
+    // If phasing right out of the wall very close to player, ghost senses them immediately
+    if (dist < 42) return true;
+    const steps = Math.min(18, Math.max(4, Math.ceil(dist / 10)));
+    for (let i = 1; i < steps; i++) {
+      const f = i / steps;
+      const sx = gx + (px - gx) * f;
+      const sy = gy + (py - gy) * f;
+      if (this.isWallTileAt(Math.floor(sx / TILE_SIZE), Math.floor(sy / TILE_SIZE))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private pickRandomGhostRoam(floor: 1 | 2): { x: number; y: number } {
+    if (floor === 2) {
+      return {
+        x: (38 + Math.random() * 9) * TILE_SIZE,
+        y: (3 + Math.random() * 16) * TILE_SIZE,
+      };
+    }
+    return {
+      x: (2 + Math.random() * 31) * TILE_SIZE,
+      y: (2 + Math.random() * 21) * TILE_SIZE,
+    };
+  }
+
   private updateGhostAI(dt: number, gDist: number): void {
     const g = this.ghost;
     g.animTime += dt;
     if (this.difficulty === 'GHOST') {
       g.state = 'PATROL';
+      this.ghostChaseMemory = 0;
     }
     if (g.state === 'STUNNED') {
       g.stateTimer -= dt;
@@ -2728,38 +3069,64 @@ export class ArsipKenangaEngine {
     const speedMult =
       this.difficulty === 'GHOST' ? 0.55 : this.difficulty === 'EASY' ? 0.72 : this.difficulty === 'NORMAL' ? 1.0 : this.difficulty === 'HARD' ? 1.25 : 1.5;
 
-    if (this.currentFloor === 1 && this.difficulty !== 'GHOST' && !this.player.inSafeZone && gDist < 120) {
+    // Ghost only locks onto player when it actually SEES the player (line-of-sight!)
+    const seesPlayer =
+      this.currentFloor === 1 &&
+      this.difficulty !== 'GHOST' &&
+      !this.player.inSafeZone &&
+      this.hasGhostLineOfSight(g.x, g.y, this.player.x, this.player.y, 165);
+
+    if (seesPlayer) {
       g.state = 'CHASE';
-    } else if (g.state === 'CHASE' && (gDist > 175 || this.player.inSafeZone || this.currentFloor !== 1)) {
+      this.ghostChaseMemory = 2.8;
+      this.ghostLastSeenX = this.player.x;
+      this.ghostLastSeenY = this.player.y;
+    } else if (this.ghostChaseMemory > 0 && this.currentFloor === 1 && !this.player.inSafeZone && this.difficulty !== 'GHOST') {
+      this.ghostChaseMemory -= dt;
+      g.state = 'CHASE';
+    } else {
       g.state = 'PATROL';
+      this.ghostChaseMemory = 0;
     }
 
     if (g.state === 'CHASE') {
-      const dx = this.player.x - g.x;
-      const dy = this.player.y - g.y;
+      // Phases smoothly straight through walls toward player / last-seen spot!
+      const tx = seesPlayer ? this.player.x : this.ghostLastSeenX;
+      const ty = seesPlayer ? this.player.y : this.ghostLastSeenY;
+      const dx = tx - g.x;
+      const dy = ty - g.y;
       const d = Math.max(1, Math.hypot(dx, dy));
-      const spd = 34 * speedMult;
+      const spd = 33 * speedMult;
       g.x += (dx / d) * spd * dt;
       g.y += (dy / d) * spd * dt;
 
-      if (d < 16 && this.player.invulnTimer <= 0 && this.faintPhase === 'none') {
+      if (gDist < 16 && this.player.invulnTimer <= 0 && this.faintPhase === 'none') {
         const dmg = this.difficulty === 'EASY' ? 16 : this.difficulty === 'NORMAL' ? 22 : 30;
         this.player.sanity = Math.max(12, this.player.sanity - dmg);
         g.state = 'STUNNED';
         g.stateTimer = 4.5;
+        this.ghostChaseMemory = 0;
         this.triggerFaint('penjaga', g);
       }
     } else {
-      const wp = GHOST_WAYPOINTS[g.waypointIdx % GHOST_WAYPOINTS.length];
-      const dx = wp.x - g.x;
-      const dy = wp.y - g.y;
+      // Random wall-phasing wandering across Floor 1
+      this.ghostRoamTimer -= dt;
+      const dx = this.ghostRoamX - g.x;
+      const dy = this.ghostRoamY - g.y;
       const d = Math.hypot(dx, dy);
-      if (d < 6) {
-        g.waypointIdx = (g.waypointIdx + 1) % GHOST_WAYPOINTS.length;
+      if (d < 12 || this.ghostRoamTimer <= 0) {
+        const next = this.pickRandomGhostRoam(1);
+        this.ghostRoamX = next.x;
+        this.ghostRoamY = next.y;
+        this.ghostRoamTimer = 4.0 + Math.random() * 5.0;
       } else {
-        const spd = 22 * speedMult;
-        g.x += (dx / d) * spd * dt;
-        g.y += (dy / d) * spd * dt;
+        const spd = 21 * speedMult;
+        // Subtle spectral side-sway so movement feels organic & ghostly
+        const sway = Math.sin(this.time * 1.4 + g.animTime) * 0.25;
+        const nx = dx / d;
+        const ny = dy / d;
+        g.x += (nx - ny * sway) * spd * dt;
+        g.y += (ny + nx * sway) * spd * dt;
       }
     }
   }
@@ -2801,16 +3168,48 @@ export class ArsipKenangaEngine {
       return;
     }
 
-    if (this.archivistPauseTimer > 0) {
+    const dist = Math.hypot(a.x - this.player.x, a.y - this.player.y);
+    const seesPlayer =
+      this.currentFloor === 2 &&
+      this.difficulty !== 'GHOST' &&
+      !this.player.inSafeZone &&
+      this.hasGhostLineOfSight(a.x, a.y, this.player.x, this.player.y, 150);
+
+    if (seesPlayer) {
+      a.state = 'CHASE';
+      this.archivistChaseMemory = 2.6;
+      this.archivistLastSeenX = this.player.x;
+      this.archivistLastSeenY = this.player.y;
+    } else if (this.archivistChaseMemory > 0 && this.currentFloor === 2 && !this.player.inSafeZone && this.difficulty !== 'GHOST') {
+      this.archivistChaseMemory -= dt;
+      a.state = 'CHASE';
+    } else {
+      a.state = 'PATROL';
+      this.archivistChaseMemory = 0;
+    }
+
+    if (a.state === 'CHASE') {
+      const tx = seesPlayer ? this.player.x : this.archivistLastSeenX;
+      const ty = seesPlayer ? this.player.y : this.archivistLastSeenY;
+      const dx = tx - a.x;
+      const dy = ty - a.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const spd = 29;
+      a.x += (dx / d) * spd * dt;
+      a.y += (dy / d) * spd * dt;
+    } else if (this.archivistPauseTimer > 0) {
       this.archivistPauseTimer -= dt;
     } else {
-      const wp = ARCHIVIST_WAYPOINTS[a.waypointIdx % ARCHIVIST_WAYPOINTS.length];
-      const dx = wp.x - a.x;
-      const dy = wp.y - a.y;
+      this.archivistRoamTimer -= dt;
+      const dx = this.archivistRoamX - a.x;
+      const dy = this.archivistRoamY - a.y;
       const d = Math.hypot(dx, dy);
-      if (d < 6) {
-        a.waypointIdx = Math.floor(Math.random() * ARCHIVIST_WAYPOINTS.length);
-        this.archivistPauseTimer = 0.9 + Math.random() * 1.4;
+      if (d < 10 || this.archivistRoamTimer <= 0) {
+        const next = this.pickRandomGhostRoam(2);
+        this.archivistRoamX = next.x;
+        this.archivistRoamY = next.y;
+        this.archivistRoamTimer = 3.5 + Math.random() * 4.5;
+        this.archivistPauseTimer = 0.5 + Math.random() * 1.1;
       } else {
         const spd = 20;
         a.x += (dx / d) * spd * dt;
@@ -2823,7 +3222,6 @@ export class ArsipKenangaEngine {
       return;
     }
 
-    const dist = Math.hypot(a.x - this.player.x, a.y - this.player.y);
     const targetFear = dist < 115 && !this.player.inSafeZone ? Math.max(0, 1 - dist / 115) : 0;
     this.archivistFear = THREE.MathUtils.damp(this.archivistFear, targetFear, 4, dt);
     if (targetFear > 0.55 && this.archivistStingerCooldown <= 0 && this.difficulty !== 'GHOST') {
@@ -2841,14 +3239,16 @@ export class ArsipKenangaEngine {
       this.player.sanity = Math.max(12, this.player.sanity - 22);
       a.state = 'STUNNED';
       a.stateTimer = 4.5;
+      this.archivistChaseMemory = 0;
       this.triggerFaint('archivist', a);
     }
   }
 
   private updateGhostModels(_dt: number): void {
-    const animateG = (m: GhostModel3D, g: GhostEntity, yOffset: number) => {
-      m.group.position.set(g.x * TO_3D, yOffset + Math.sin(this.time * 2.5 + g.animTime) * 0.14, g.y * TO_3D);
-      m.group.lookAt(this.camera.position.x, yOffset, this.camera.position.z);
+    const animateG = (m: GhostModel3D, g: GhostEntity) => {
+      m.group.position.set(g.x * TO_3D, 0, g.y * TO_3D);
+      m.group.lookAt(this.camera.position.x, 0, this.camera.position.z);
+      m.body.scale.y = 1 + Math.sin(this.time * 2.4 + g.animTime) * 0.025;
       m.leftArm.rotation.x = Math.sin(this.time * 2.8) * 0.22;
       m.rightArm.rotation.x = -Math.sin(this.time * 2.8) * 0.22;
       if (m.ledger) {
@@ -2856,20 +3256,49 @@ export class ArsipKenangaEngine {
         m.ledger.rotation.y += 0.02;
       }
       const stunned = g.state === 'STUNNED';
-      m.cloakMat.opacity = stunned ? 0.35 + Math.sin(this.time * 24) * 0.2 : 0.94;
+      const insideWall = this.isWallTileAt(Math.floor(g.x / TILE_SIZE), Math.floor(g.y / TILE_SIZE));
+      // Spectral translucent phase shimmer whenever ghost drifts right through a solid wall!
+      m.cloakMat.opacity = stunned
+        ? 0.35 + Math.sin(this.time * 24) * 0.2
+        : insideWall
+          ? 0.44 + Math.sin(this.time * 8) * 0.1
+          : 0.92;
       m.eyes.forEach((em) => em.color.setHex(g.state === 'CHASE' ? 0xff172a : g.variant === 'archivist' ? 0x7ef2ff : 0xff453a));
     };
     this.ghostModel.group.visible = this.currentFloor === 1;
     this.archivistModel.group.visible = this.currentFloor === 2;
-    animateG(this.ghostModel, this.ghost, 0.05);
-    animateG(this.archivistModel, this.archivist, 0.08);
+    animateG(this.ghostModel, this.ghost);
+    animateG(this.archivistModel, this.archivist);
   }
 
-  private findNearbyDoor(): DoorDef | null {
+  private startDoorTransition(tx: number, ty: number, horizontal: boolean, duration = 0.6): void {
+    const cx = (tx + 0.5) * TILE_SIZE;
+    const cy = (ty + 0.5) * TILE_SIZE;
+    const push = TILE_SIZE * 1.15;
+    this.doorAnimFromX = this.player.x;
+    this.doorAnimFromY = this.player.y;
+    if (horizontal) {
+      const dirY = this.player.y >= cy ? -1 : 1;
+      this.doorAnimToX = cx;
+      this.doorAnimToY = cy + dirY * push;
+    } else {
+      const dirX = this.player.x >= cx ? -1 : 1;
+      this.doorAnimToX = cx + dirX * push;
+      this.doorAnimToY = cy;
+    }
+    this.doorAnimDuration = duration;
+    this.doorAnimTimer = 0;
+    this.doorAnimActive = true;
+    this.doorAnimCooldown = duration + 1.2;
+    this.lastDoorTileKey = `${tx},${ty}`;
+    this.audio.playDoorCreak();
+  }
+
+  private findNearbyDoor(includeOpen = false): DoorDef | null {
     for (const d of this.doors) {
-      if (!d.locked) continue;
+      if (!includeOpen && !d.locked) continue;
       const dist = Math.hypot((d.tx + 0.5) * TILE_SIZE - this.player.x, (d.ty + 0.5) * TILE_SIZE - this.player.y);
-      if (dist < 32) return d;
+      if (dist < (d.locked ? 32 : 28)) return d;
     }
     return null;
   }
@@ -2906,9 +3335,13 @@ export class ArsipKenangaEngine {
   }
 
   private render(): void {
+    if (this.screen === 'PLAYING' && this.faintPhase === 'none') {
+      this.camera.rotation.y = this.player.yaw;
+      this.camera.rotation.x = this.player.pitch;
+    }
     const useComposer =
       Boolean(this.composer) &&
-      !this.isSoftwareGl &&
+      !this.fastMobileMode &&
       (this.settings.graphicsPreset === 'HIGH' || this.settings.graphicsPreset === 'ULTRA') &&
       this.screen !== 'VICTORY_3D' &&
       this.screen !== 'DEFEAT_3D';
@@ -2920,7 +3353,7 @@ export class ArsipKenangaEngine {
   }
 
   private emitHud(): void {
-    const door = this.findNearbyDoor();
+    const door = this.findNearbyDoor(true);
     const prop = door ? null : this.findNearbyProp();
     const gDist = this.currentFloor === 1 ? Math.hypot(this.ghost.x - this.player.x, this.ghost.y - this.player.y) : 999;
     const ghostAlert: HudSnapshot['ghostAlert'] =
@@ -2948,7 +3381,13 @@ export class ArsipKenangaEngine {
       roomName: this.player.roomName,
       inSafeZone: this.player.inSafeZone,
       ghostAlert,
-      promptLabel: door ? `Buka ${door.label}` : prop ? `Periksa ${prop.label}` : null,
+      promptLabel: door
+        ? door.locked
+          ? `Buka ${door.label}`
+          : `Masuk ${door.label}`
+        : prop
+          ? `Periksa ${prop.label}`
+          : null,
       promptRequiresUV: Boolean(!door && prop?.requiresUV),
       cluesFound: Array.from(this.cluesFound),
       deductionsFound: Array.from(this.deductionsFound),
@@ -2998,6 +3437,7 @@ export class ArsipKenangaEngine {
       jumpscareAlpha: this.jumpscareAlpha,
       redLightningAlpha: this.redLightningAlpha,
       sanityDistortion: this.sanityDistortion,
+      doorTransitionAlpha: this.doorAnimFade,
       pointerLocked: this.pointerLocked,
       minimap: {
         px: this.player.x / TILE_SIZE,

@@ -567,7 +567,7 @@ export function createInitialInteractables(): InteractableObj[] {
     {
       id: 'realtime_clock_puzzle',
       tx: 22,
-      ty: 11,
+      ty: 10,
       solid: true,
       kind: 'clock',
       label: 'Jam Hidup Masa Nyata',
@@ -839,7 +839,7 @@ export function createInitialInteractables(): InteractableObj[] {
     {
       id: 'breaker_puzzle',
       tx: 32,
-      ty: 16,
+      ty: 15,
       solid: true,
       kind: 'breaker',
       label: 'Panel Listrik 9V',

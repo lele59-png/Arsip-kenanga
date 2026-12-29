@@ -88,13 +88,14 @@ const INITIAL_HUD: HudSnapshot = {
   archiveReadIds: [],
   currentFloor: 1,
   archivistFear: 0,
-  fps: 90,
+  fps: 120,
   hasCheckpoint: false,
   checkpointLabel: null,
   checkpointBanner: false,
   jumpscareAlpha: 0,
   redLightningAlpha: 0,
   sanityDistortion: 0,
+  doorTransitionAlpha: 0,
   polaroidScore: 0,
   pointerLocked: false,
   minimap: {
@@ -403,6 +404,7 @@ export default function App() {
         {/* Isolated Full-Viewport 3D WebGL Canvas */}
         <canvas
           ref={canvasRef}
+          style={{ touchAction: 'none' }}
           className={`absolute inset-0 block w-full h-full ${hud.screen === 'PLAYING' ? 'cursor-crosshair' : ''} ${
             hud.screen === 'PLAYING' && (hud.jumpscareAlpha > 0.12 || hud.sanityDistortion > 0.55)
               ? 'animate-sanity-shake'
@@ -450,6 +452,19 @@ export default function App() {
                 : 'radial-gradient(circle at center, rgba(0,0,0,0) 48%, rgba(5,4,10,0.68) 100%)',
             opacity: Math.max(0.42, 1 - hud.sanity / 128),
           }}
+        />
+      )}
+
+      {/* Smooth Enter/Exit Doorway Shadow Vignette (zero backdrop-blur for 120 FPS!) */}
+      {hud.screen === 'PLAYING' && hud.doorTransitionAlpha > 0.01 && (
+        <div
+          className="absolute inset-0 z-[52] pointer-events-none"
+          style={{
+            opacity: Math.min(1, hud.doorTransitionAlpha * 1.35),
+            background:
+              'radial-gradient(circle at center, rgba(4,3,7,0.18) 28%, rgba(4,3,7,0.92) 96%)',
+          }}
+          aria-hidden="true"
         />
       )}
 

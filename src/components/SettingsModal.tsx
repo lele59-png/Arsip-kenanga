@@ -126,8 +126,8 @@ export function SettingsModal({
             </div>
             <p className="text-[10px] text-[#9b90a6]">
               {isLegacyLowEndDevice()
-                ? 'Peranti Android lama / RAM rendah dikesan — mod Ringan (60 FPS) diaktifkan secara automatik supaya bebas lag.'
-                : 'Default dioptimumkan agar gerakan tetap mulus. Layar 60Hz/90Hz otomatis mengikuti batas peranti.'}
+                ? 'Peranti Android lama / RAM rendah dikesan — mod Ringan 120 FPS adaptif & DRS pintar diaktifkan supaya tetap lancar tanpa lag.'
+                : 'Standard permainan ditetapkan pada 120 FPS lancar. Skala resolusi adaptif (DRS) menjaga kestabilan di semua telefon & Android.'}
             </p>
           </div>
 
