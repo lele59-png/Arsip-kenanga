@@ -44,18 +44,18 @@ jobs:
 
       - name: Sediakan konfigurasi Capacitor
         run: |
-          if [ ! -f capacitor.config.json ]; then
-            cat > capacitor.config.json <<'JSON'
+          cat > capacitor.config.json <<'JSON'
           {
             "appId": "com.zer0.arsipkenanga",
             "appName": "Arsip Kenanga",
             "webDir": "dist",
             "android": {
-              "backgroundColor": "#000000"
+              "backgroundColor": "#07060a",
+              "overScrollMode": "never",
+              "adjustMarginsForEdgeToEdge": "disable"
             }
           }
           JSON
-          fi
           cat capacitor.config.json
 
       - name: Build web app
@@ -77,7 +77,70 @@ jobs:
       - name: Sync web assets ke Android
         run: bunx cap sync android
 
-      - name: Pasang nama app & orientasi landskap
+      - name: Pasang ikon APK (legacy, round & adaptive)
+        run: |
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          fi
+
+          ICON_FULL="public/icon-1024.png"
+          ICON_ADAPT="public/icon-adaptive-1024.png"
+          RES_DIR="android/app/src/main/res"
+
+          if [ -f "$ICON_FULL" ] && [ -f "$ICON_ADAPT" ]; then
+            # 1. Generate legacy square (ic_launcher.png), circular (ic_launcher_round.png) & adaptive foreground (ic_launcher_foreground.png)
+            for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+              IFS=':' read -r density sz fg_sz <<< "$spec"
+              OUT="$RES_DIR/mipmap-$density"
+              mkdir -p "$OUT"
+
+              convert "$ICON_FULL" -filter Lanczos -resize "${sz}x${sz}!" -depth 8 -strip "$OUT/ic_launcher.png"
+
+              convert "$ICON_FULL" -filter Lanczos -resize "${sz}x${sz}!" \
+                \( +clone -alpha transparent -fill white -draw "circle $((sz/2)),$((sz/2)) $((sz/2)),0" \) \
+                -compose DstIn -composite -depth 8 -strip "$OUT/ic_launcher_round.png"
+
+              convert "$ICON_ADAPT" -filter Lanczos -resize "${fg_sz}x${fg_sz}!" -depth 8 -strip "$OUT/ic_launcher_foreground.png"
+            done
+
+            # 2. Adaptive icon background color matching artwork corner (#000004)
+            mkdir -p "$RES_DIR/values" "$RES_DIR/mipmap-anydpi-v26"
+            cat > "$RES_DIR/values/ic_launcher_background.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#000004</color>
+          </resources>
+          XML
+
+            # 3. Remove default vector foregrounds if Capacitor created them (avoid duplicate resource error)
+            rm -f "$RES_DIR/drawable/ic_launcher_foreground.xml" \
+                  "$RES_DIR/drawable/ic_launcher_background.xml" \
+                  "$RES_DIR/drawable-v24/ic_launcher_foreground.xml"
+
+            # 4. Adaptive icon descriptors (Android 8.0+ / API 26+)
+            cat > "$RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML
+
+            cat > "$RES_DIR/mipmap-anydpi-v26/ic_launcher_round.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML
+
+            echo "Ikon APK Arsip Kenanga berjaya dipasang:"
+            ls -la "$RES_DIR"/mipmap-*/ic_launcher*.png
+          else
+            echo "AMARAN: Fail ikon tidak ditemui ($ICON_FULL / $ICON_ADAPT)"
+          fi
+
+      - name: Pasang nama app, orientasi landskap & fullscreen edge-to-edge
         run: |
           STRINGS=android/app/src/main/res/values/strings.xml
           if [ -f "$STRINGS" ]; then
@@ -85,11 +148,341 @@ jobs:
             sed -i -E 's|<string name="title_activity_main">[^<]*</string>|<string name="title_activity_main">Arsip Kenanga</string>|' "$STRINGS"
           fi
 
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'screenOrientation' "$MANIFEST"; then
-            sed -i 's|<activity|<activity android:screenOrientation="sensorLandscape"|' "$MANIFEST"
+          # 1. AndroidManifest.xml — sensorLandscape, resizeableActivity, max_aspect & vendor notch support
+          python3 - <<'PY'
+          import os, re
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              xml = f.read()
+
+          def ensure_attr(tag_pattern, attr_name, attr_value):
+              global xml
+              def repl(m):
+                  tag = m.group(0)
+                  if re.search(rf'\b{re.escape(attr_name)}\s*=', tag):
+                      return re.sub(rf'{re.escape(attr_name)}\s*=\s*"[^"]*"', f'{attr_name}="{attr_value}"', tag, count=1)
+                  return tag.replace('<activity', f'<activity {attr_name}="{attr_value}"', 1) if tag.startswith('<activity') else tag.replace('<application', f'<application {attr_name}="{attr_value}"', 1)
+              xml = re.sub(tag_pattern, repl, xml, count=1, flags=re.S)
+
+          ensure_attr(r'<application\b[^>]*>', 'android:resizeableActivity', 'true')
+          ensure_attr(r'<application\b[^>]*>', 'android:hardwareAccelerated', 'true')
+          ensure_attr(r'<application\b[^>]*>', 'android:largeHeap', 'true')
+          ensure_attr(r'<activity\b(?![-a-zA-Z0-9_])[^>]*>', 'android:screenOrientation', 'sensorLandscape')
+          ensure_attr(r'<activity\b(?![-a-zA-Z0-9_])[^>]*>', 'android:resizeableActivity', 'true')
+          ensure_attr(r'<activity\b(?![-a-zA-Z0-9_])[^>]*>', 'android:hardwareAccelerated', 'true')
+          ensure_attr(r'<activity\b(?![-a-zA-Z0-9_])[^>]*>', 'android:configChanges', 'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density')
+
+          metas = [
+              ('android.max_aspect', '3.5'),
+              ('android.notch_support', 'true'),
+              ('notch.config', 'portrait|landscape'),
+              ('android.vendor.full_screen', 'true'),
+          ]
+          for name, val in metas:
+              if f'android:name="{name}"' not in xml:
+                  tag = f'        <meta-data android:name="{name}" android:value="{val}" />\n'
+                  xml = xml.replace('</application>', tag + '    </application>', 1)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(xml)
+          PY
+          grep -n -E "screenOrientation|resizeableActivity|max_aspect|notch_support|vendor.full_screen" android/app/src/main/AndroidManifest.xml || true
+
+          # 2. Fullscreen & display-cutout styles across Android 7–16+
+          mkdir -p android/app/src/main/res/values \
+                   android/app/src/main/res/values-v28 \
+                   android/app/src/main/res/values-v29 \
+                   android/app/src/main/res/values-v30
+
+          cat > android/app/src/main/res/values/colors.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="arsip_bg">#07060a</color>
+          </resources>
+          XML
+
+          cat > android/app/src/main/res/values/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="colorPrimary">@color/arsip_bg</item>
+                  <item name="colorPrimaryDark">@color/arsip_bg</item>
+                  <item name="colorAccent">@color/arsip_bg</item>
+                  <item name="android:windowBackground">@color/arsip_bg</item>
+                  <item name="android:colorBackground">@color/arsip_bg</item>
+              </style>
+
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowContentOverlay">@null</item>
+                  <item name="android:windowBackground">@color/arsip_bg</item>
+                  <item name="android:colorBackground">@color/arsip_bg</item>
+                  <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+                  <item name="android:windowTranslucentStatus">false</item>
+                  <item name="android:windowTranslucentNavigation">false</item>
+                  <item name="android:fitsSystemWindows">false</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar">
+                  <item name="android:windowBackground">@color/arsip_bg</item>
+                  <item name="android:windowFullscreen">true</item>
+              </style>
+          </resources>
+          XML
+
+          cat > android/app/src/main/res/values-v28/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowContentOverlay">@null</item>
+                  <item name="android:windowBackground">@color/arsip_bg</item>
+                  <item name="android:colorBackground">@color/arsip_bg</item>
+                  <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+                  <item name="android:windowTranslucentStatus">false</item>
+                  <item name="android:windowTranslucentNavigation">false</item>
+                  <item name="android:fitsSystemWindows">false</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar" />
+          </resources>
+          XML
+
+          cat > android/app/src/main/res/values-v29/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowContentOverlay">@null</item>
+                  <item name="android:windowBackground">@color/arsip_bg</item>
+                  <item name="android:colorBackground">@color/arsip_bg</item>
+                  <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+                  <item name="android:windowTranslucentStatus">false</item>
+                  <item name="android:windowTranslucentNavigation">false</item>
+                  <item name="android:fitsSystemWindows">false</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+                  <item name="android:enforceStatusBarContrast">false</item>
+                  <item name="android:enforceNavigationBarContrast">false</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar" />
+          </resources>
+          XML
+
+          cat > android/app/src/main/res/values-v30/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowContentOverlay">@null</item>
+                  <item name="android:windowBackground">@color/arsip_bg</item>
+                  <item name="android:colorBackground">@color/arsip_bg</item>
+                  <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+                  <item name="android:windowTranslucentStatus">false</item>
+                  <item name="android:windowTranslucentNavigation">false</item>
+                  <item name="android:fitsSystemWindows">false</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+                  <item name="android:enforceStatusBarContrast">false</item>
+                  <item name="android:enforceNavigationBarContrast">false</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="AppTheme.NoActionBar" />
+          </resources>
+          XML
+
+          # 3. Ensure activity_main.xml has zero system-window inset padding & dark bg
+          LAYOUT=android/app/src/main/res/layout/activity_main.xml
+          if [ -f "$LAYOUT" ]; then
+            cat > "$LAYOUT" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#07060a"
+              android:fitsSystemWindows="false"
+              android:padding="0dp">
+
+              <WebView
+                  android:id="@+id/webview"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:background="#07060a"
+                  android:fitsSystemWindows="false"
+                  android:overScrollMode="never"
+                  android:scrollbars="none" />
+          </androidx.coordinatorlayout.widget.CoordinatorLayout>
+          XML
           fi
-          grep -n "screenOrientation" "$MANIFEST" || true
+
+          # 4. Patch MainActivity.java for true immersive sticky edge-to-edge + cutout fill
+          MAIN_JAVA=$(find android/app/src/main/java -name "MainActivity.java" | head -1)
+          if [ -n "$MAIN_JAVA" ]; then
+            PKG_LINE=$(grep -m1 '^package ' "$MAIN_JAVA" || echo "package com.zer0.arsipkenanga;")
+            cat > "$MAIN_JAVA" <<JAVA
+          ${PKG_LINE}
+
+          import android.graphics.Color;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  applyImmersiveEdgeToEdge();
+                  configureFullBleedWebView();
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  applyImmersiveEdgeToEdge();
+                  configureFullBleedWebView();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyImmersiveEdgeToEdge();
+                  }
+              }
+
+              private void applyImmersiveEdgeToEdge() {
+                  Window window = getWindow();
+                  if (window == null) return;
+
+                  int bgColor = Color.parseColor("#07060a");
+                  window.getDecorView().setBackgroundColor(bgColor);
+                  window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+                  window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                  window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+                  window.setStatusBarColor(Color.TRANSPARENT);
+                  window.setNavigationBarColor(Color.TRANSPARENT);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      window.setStatusBarContrastEnforced(false);
+                      window.setNavigationBarContrastEnforced(false);
+                  }
+
+                  WindowManager.LayoutParams attrs = window.getAttributes();
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                  }
+                  window.setAttributes(attrs);
+
+                  WindowCompat.setDecorFitsSystemWindows(window, false);
+                  View decorView = window.getDecorView();
+
+                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
+                  if (controller != null) {
+                      controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                      controller.hide(WindowInsetsCompat.Type.systemBars());
+                  }
+
+                  @SuppressWarnings("deprecation")
+                  int legacyFlags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                          | View.SYSTEM_UI_FLAG_FULLSCREEN;
+                  decorView.setSystemUiVisibility(legacyFlags);
+
+                  View content = findViewById(android.R.id.content);
+                  if (content != null) {
+                      content.setBackgroundColor(bgColor);
+                      content.setPadding(0, 0, 0, 0);
+                      ViewCompat.setOnApplyWindowInsetsListener(content, (v, insets) -> {
+                          v.setPadding(0, 0, 0, 0);
+                          return WindowInsetsCompat.CONSUMED;
+                      });
+                  }
+              }
+
+              private void configureFullBleedWebView() {
+                  if (this.bridge == null) return;
+                  WebView webView = this.bridge.getWebView();
+                  if (webView == null) return;
+
+                  int bgColor = Color.parseColor("#07060a");
+                  webView.setBackgroundColor(bgColor);
+                  webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                  webView.setVerticalScrollBarEnabled(false);
+                  webView.setHorizontalScrollBarEnabled(false);
+                  webView.setPadding(0, 0, 0, 0);
+                  webView.setFitsSystemWindows(false);
+
+                  ViewGroup.LayoutParams lp = webView.getLayoutParams();
+                  if (lp instanceof ViewGroup.MarginLayoutParams) {
+                      ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                      mlp.setMargins(0, 0, 0, 0);
+                      mlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                      mlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                      webView.setLayoutParams(mlp);
+                  }
+
+                  if (webView.getParent() instanceof View) {
+                      View parent = (View) webView.getParent();
+                      parent.setBackgroundColor(bgColor);
+                      parent.setPadding(0, 0, 0, 0);
+                      parent.setFitsSystemWindows(false);
+                      ViewCompat.setOnApplyWindowInsetsListener(parent, (v, insets) -> {
+                          v.setPadding(0, 0, 0, 0);
+                          return WindowInsetsCompat.CONSUMED;
+                      });
+                  }
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setUseWideViewPort(true);
+                  settings.setLoadWithOverviewMode(true);
+                  settings.setSupportZoom(false);
+                  settings.setBuiltInZoomControls(false);
+                  settings.setDisplayZoomControls(false);
+                  settings.setTextZoom(100);
+                  settings.setDomStorageEnabled(true);
+                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                      @SuppressWarnings("deprecation")
+                      WebSettings.RenderPriority hp = WebSettings.RenderPriority.HIGH;
+                      settings.setRenderPriority(hp);
+                  }
+                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+              }
+          }
+          JAVA
+            echo "Patched $MAIN_JAVA"
+          fi
 
       - name: Set versionCode & versionName
         run: |

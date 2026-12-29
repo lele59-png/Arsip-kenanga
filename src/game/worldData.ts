@@ -164,6 +164,46 @@ export const CLUES: Record<string, ClueDef> = {
     requiresUV: true,
     codeHint: 'Gembok Arsip Lantai 2: 12__',
   },
+  nota_masa_nyata: {
+    id: 'nota_masa_nyata',
+    title: 'Catatan Penambat Realiti',
+    room: 'Serambi & Perpustakaan',
+    category: 'Dokumen',
+    summary: 'Panduan mematahkan gelung masa dengan jam & tarikh dunia sebenar.',
+    detail:
+      'Kertas kuning bertulis tangan: "Jam 1987 mengikat hantu, tetapi hanya masa dan tarikh HARI INI di jam tanganmu sendiri mampu membuka segel terakhir di altar."',
+    codeHint: 'Gunakan jam & tarikh sebenar pada telefon/peranti anda!',
+  },
+  rakaman_telefon: {
+    id: 'rakaman_telefon',
+    title: 'Transkrip Telefon Dail',
+    room: 'Serambi Utama',
+    category: 'Kesaksian',
+    summary: 'Sambungan terakhir dari talian telefon antik malam kebakaran.',
+    detail:
+      'Tiga panggilan yang tersimpan pada piring dail: (1) Talian kecemasan bomba dunia sebenar (994/999/113), (2) Sambungan 0315 panti, (3) Tarikh hari ini format DDMM.',
+    codeHint: 'Telefon Antik: Bomba → 0315 → DDMM hari ini',
+  },
+  siaran_radio: {
+    id: 'siaran_radio',
+    title: 'Pelekat Frekuensi Radio',
+    room: 'Kamar Asrama Anak',
+    category: 'Artefak',
+    summary: 'Frekuensi siaran malam untuk memintas bisikan statik.',
+    detail:
+      'Di tepi radio berdebu tertulis: "AM 870 (tahun 1987), FM 103.5 (03:15), dan saluran hidup FM (88 + jam sekarang).1 MHz!"',
+    codeHint: 'Radio: AM 870 · FM 103.5 · FM (88+Jam).1',
+  },
+  nota_dos_selamat: {
+    id: 'nota_dos_selamat',
+    title: 'Panduan Antiseptik Selamat',
+    room: 'Ruang Arsip Lantai 2',
+    category: 'Dokumen',
+    summary: 'Nota keselamatan kimia & rawatan asas harian.',
+    detail:
+      'Peringatan Perawat Dewi: "Jangan sesekali mencampur peluntur (clorox) dengan cuka/asid! Untuk ubat penenang herba selamat, guna air suam 40°C (100 ml) + madu + garam + kayu putih."',
+    codeHint: 'Dos Selamat: 100 ml · 40°C · tanpa peluntur',
+  },
 };
 
 export const ARCHIVE_DIARIES: ArchiveDiaryDef[] = [
@@ -524,6 +564,28 @@ export function createInitialInteractables(): InteractableObj[] {
       examineText: 'Debu tebal menumpuk. Sebuah bekas telapak tangan kecil terlihat di sandarannya.',
       lowSanityText: 'Seolah ada seseorang yang baru saja bangkit dari bangku ini.',
     },
+    {
+      id: 'realtime_clock_puzzle',
+      tx: 22,
+      ty: 11,
+      solid: true,
+      kind: 'clock',
+      label: 'Jam Hidup Masa Nyata',
+      puzzleId: 'realtime_clock',
+      emfStrength: 4,
+      examineText: 'Jam moden ini berdetik gila. Ia menuntut WAKTU SEBENAR perantimu sekarang untuk mengikat realiti!',
+    },
+    {
+      id: 'rotary_phone_puzzle',
+      tx: 21,
+      ty: 15,
+      solid: true,
+      kind: 'desk',
+      label: 'Telefon Dail Antik',
+      puzzleId: 'rotary_phone',
+      emfStrength: 3,
+      examineText: 'Telefon dail hitam berdering tanpa kabel. Dail nombor kecemasan & kod masa sebenar untuk mendengar rakaman.',
+    },
 
     // === LORONG BARAT & TIMUR ===
     {
@@ -626,6 +688,17 @@ export function createInitialInteractables(): InteractableObj[] {
       kind: 'table',
       label: 'Meja Kerja Arsip',
       examineText: 'Terdapat peta coretan kasar dengan tanda silang merah di Ruang Bawah Tanah.',
+    },
+    {
+      id: 'calendar_lock_puzzle',
+      tx: 9,
+      ty: 5,
+      solid: true,
+      kind: 'desk',
+      label: 'Kalendar Meja Abadi',
+      puzzleId: 'calendar_lock',
+      emfStrength: 4,
+      examineText: 'Kalendar mekanikal ini terkunci pada tahun 1987. Tetapkan HARI, TARIKH, BULAN & TAHUN sebenar hari ini!',
     },
 
     // === RUANG MUSIK ===
@@ -749,6 +822,17 @@ export function createInitialInteractables(): InteractableObj[] {
       itemId: 'pill',
       oneShot: true,
       examineText: 'Kau menemukan satu botol Pil Penenang tambahan di dekat lemari.',
+    },
+    {
+      id: 'radio_tuner_puzzle',
+      tx: 9,
+      ty: 17,
+      solid: true,
+      kind: 'gramophone',
+      label: 'Radio Analog FM/AM',
+      puzzleId: 'radio_tuner',
+      emfStrength: 4,
+      examineText: 'Radio antik berdengung statik. Laraskan frekuensi AM/FM mengikut tahun 1987, pukul 03:15 & jam sebenar sekarang.',
     },
 
     // === GUDANG PANEL LISTRIK ===
@@ -1036,6 +1120,28 @@ export function createInitialInteractables(): InteractableObj[] {
       itemId: 'pill',
       oneShot: true,
       examineText: 'Sebotol pil penenang milik Perawat Dewi tersembunyi di balik tumpukan koran.',
+    },
+    {
+      id: 'medicine_mix_puzzle',
+      tx: 46,
+      ty: 6,
+      solid: true,
+      kind: 'desk',
+      label: 'Kotak Ubat & Dos Farmasi',
+      puzzleId: 'medicine_mix',
+      emfStrength: 3,
+      examineText: 'Botol ubat & cecair kimia dunia sebenar. Bancuh dos antiseptik herba yang selamat — jangan campur peluntur!',
+    },
+    {
+      id: 'compass_sundial_puzzle',
+      tx: 45,
+      ty: 13,
+      solid: true,
+      kind: 'table',
+      label: 'Kompas & Arah Matahari',
+      puzzleId: 'compass_sundial',
+      emfStrength: 4,
+      examineText: 'Kompas loyang antik. Laraskan jarum mengikut kedudukan sebenar matahari atau bulan di langit sekarang!',
     },
   ];
 }

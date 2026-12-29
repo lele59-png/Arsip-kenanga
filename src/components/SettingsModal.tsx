@@ -1,5 +1,5 @@
 import { CloudLightning, CloudRain, Gauge, Home, Moon, Pause, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
-import { DEFAULT_SETTINGS, GRAPHICS_PRESETS } from '../game/settings';
+import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, isLegacyLowEndDevice } from '../game/settings';
 import type { GameSettings, GraphicsPreset, TargetFpsOption, WeatherMode } from '../game/types';
 
 interface SettingsModalProps {
@@ -125,15 +125,17 @@ export function SettingsModal({
               })}
             </div>
             <p className="text-[10px] text-[#9b90a6]">
-              Default dikunci ke target <strong>120 FPS</strong> agar gerakan tetap super halus. Layar 60Hz/90Hz otomatis mengikuti batas perangkat.
+              {isLegacyLowEndDevice()
+                ? 'Peranti Android lama / RAM rendah dikesan — mod Ringan (60 FPS) diaktifkan secara automatik supaya bebas lag.'
+                : 'Default dioptimumkan agar gerakan tetap mulus. Layar 60Hz/90Hz otomatis mengikuti batas peranti.'}
             </p>
           </div>
 
           {/* Graphics Presets */}
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-pixel text-[11px] text-[#f0cfa0]">PRESET GRAFIK</span>
-              <span className="text-[10px] text-[#9e94a8]">
+              <span className="text-[10px] text-[#9e94a8] text-right">
                 {GRAPHICS_PRESETS[settings.graphicsPreset].desc}
               </span>
             </div>
@@ -169,7 +171,7 @@ export function SettingsModal({
               </div>
               <input
                 type="range"
-                min={0.65}
+                min={0.55}
                 max={1.25}
                 step={0.05}
                 value={settings.renderScale}

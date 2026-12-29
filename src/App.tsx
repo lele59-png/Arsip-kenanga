@@ -4,8 +4,6 @@ import {
   Film,
   Home,
   Lightbulb,
-  Maximize2,
-  Minimize2,
   Monitor,
   Move,
   Pause,
@@ -35,11 +33,13 @@ import { loadSavedSettings, saveSettings } from './game/settings';
 import type {
   ControlLayoutMap,
   DifficultyMode,
+  GameMode,
   GameSettings,
   HudSnapshot,
   PuzzleId,
   StorySceneId,
 } from './game/types';
+import { HYBRID_MODE_TOTAL_PUZZLES } from './game/types';
 import { CLUES, EVIDENCE_LINKS } from './game/worldData';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -81,6 +81,8 @@ const INITIAL_HUD: HudSnapshot = {
   hallucinationIntensity: 0,
   bestTimeSeconds: null,
   difficulty: 'GHOST',
+  gameMode: 'HYBRID',
+  totalPuzzles: HYBRID_MODE_TOTAL_PUZZLES,
   hintsRemaining: -1,
   archiveUnlocked: false,
   archiveReadIds: [],
@@ -135,6 +137,19 @@ const DIFFICULTY_META: Record<DifficultyMode, { label: string; desc: string }> =
   },
 };
 
+const GAME_MODE_META: Record<GameMode, { label: string; badge: string; desc: string }> = {
+  GAME: {
+    label: 'Mod Permainan',
+    badge: '8 Teka-Teki',
+    desc: 'Fokus penuh pada cerita & teka-teki seram Panti Asuhan Kenanga (tanpa masa/tarikh nyata).',
+  },
+  HYBRID: {
+    label: 'Mod Campuran',
+    badge: '14 Teka-Teki',
+    desc: 'Gabungan permainan + teka-teki dunia sebenar, masa nyata, tarikh hari ini & objek real-life.',
+  },
+};
+
 function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -165,7 +180,6 @@ export default function App() {
       rotated,
     };
   });
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [showTutorialCard, setShowTutorialCard] = useState(true);
   const [activeStory, setActiveStory] = useState<StorySceneId | null>(null);
   const [introPlayed, setIntroPlayed] = useState(false);
@@ -179,63 +193,26 @@ export default function App() {
     const shell = shellRef.current;
     const rect = shell?.getBoundingClientRect();
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    const rawW =
-      (rect && rect.width > 0 ? rect.width : 0) ||
-      (typeof window !== 'undefined' ? window.innerWidth : 1280) ||
-      (vv ? vv.width : 1280);
-    const rawH =
-      (rect && rect.height > 0 ? rect.height : 0) ||
-      (typeof window !== 'undefined' ? window.innerHeight : 720) ||
-      (vv ? vv.height : 720);
+    const shellW = rect && rect.width > 0 ? rect.width : 0;
+    const shellH = rect && rect.height > 0 ? rect.height : 0;
+    const winW = typeof window !== 'undefined' ? window.innerWidth : 0;
+    const winH = typeof window !== 'undefined' ? window.innerHeight : 0;
+    const vvW = vv && vv.width > 0 ? vv.width : 0;
+    const vvH = vv && vv.height > 0 ? vv.height : 0;
+    const rawW = Math.max(shellW, winW, vvW) || 1280;
+    const rawH = Math.max(shellH, winH, vvH) || 720;
     const rotated = rawH > rawW;
-    // Always add a tiny bleed (+4px rotated, +2px normal) so subpixel rounding never leaves an unfilled edge sliver
+    // Add a tiny bleed (+4px rotated, +2px normal) so subpixel rounding never leaves an unfilled edge sliver
     const w = Math.ceil(rotated ? rawH + 4 : rawW + 2);
     const h = Math.ceil(rotated ? rawW + 4 : rawH + 2);
     return { w, h, rotated };
   }, []);
 
-  useEffect(() => {
-    const handleFsChange = () => {
-      const doc = document as Document & { webkitFullscreenElement?: Element | null };
-      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', handleFsChange);
-    document.addEventListener('webkitfullscreenchange', handleFsChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFsChange);
-      document.removeEventListener('webkitfullscreenchange', handleFsChange);
-    };
-  }, []);
-
-  const toggleFullscreen = useCallback(() => {
+  // Auto-request landscape lock & full viewport on touch devices without needing a manual button
+  const autoLockLandscape = useCallback(() => {
     try {
-      const doc = document as Document & {
-        webkitFullscreenElement?: Element | null;
-        webkitExitFullscreen?: () => Promise<void>;
-      };
-      if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
-        const root = document.documentElement as HTMLElement & {
-          requestFullscreen?: (opts?: { navigationUI?: 'hide' | 'show' | 'auto' }) => Promise<void>;
-          webkitRequestFullscreen?: () => Promise<void>;
-        };
-        const req = root.requestFullscreen
-          ? root.requestFullscreen({ navigationUI: 'hide' })
-          : root.webkitRequestFullscreen?.();
-        if (req && typeof req.then === 'function') {
-          req
-            .then(() => {
-              const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
-              orient?.lock?.('landscape')?.catch(() => {});
-            })
-            .catch(() => {});
-        }
-      } else {
-        if (document.exitFullscreen) {
-          document.exitFullscreen().catch(() => {});
-        } else if (doc.webkitExitFullscreen) {
-          doc.webkitExitFullscreen().catch(() => {});
-        }
-      }
+      const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+      orient?.lock?.('landscape')?.catch(() => {});
     } catch {
       // ignore
     }
@@ -321,27 +298,31 @@ export default function App() {
         requestFullscreen?: (opts?: { navigationUI?: 'hide' | 'show' | 'auto' }) => Promise<void>;
         webkitRequestFullscreen?: () => Promise<void>;
       };
-      const lockOrient = () => {
-        const orient = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
-        if (orient && typeof orient.lock === 'function') {
-          orient.lock('landscape').catch(() => {});
-        }
-      };
 
       if (isTouch && !document.fullscreenElement && !doc.webkitFullscreenElement) {
         const fsReq = root.requestFullscreen
           ? root.requestFullscreen({ navigationUI: 'hide' })
           : root.webkitRequestFullscreen?.();
         if (fsReq && typeof fsReq.then === 'function') {
-          fsReq.then(lockOrient).catch(lockOrient);
+          fsReq.then(autoLockLandscape).catch(autoLockLandscape);
           return;
         }
       }
-      lockOrient();
+      autoLockLandscape();
     } catch {
       // ignore
     }
-  }, []);
+  }, [autoLockLandscape]);
+
+  useEffect(() => {
+    const onFirstTouch = () => {
+      tryLockLandscape();
+    };
+    window.addEventListener('pointerdown', onFirstTouch, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstTouch);
+    };
+  }, [tryLockLandscape]);
 
   const handleStartGame = useCallback(() => {
     tryLockLandscape();
@@ -714,6 +695,44 @@ export default function App() {
               lampu UV, kamera Polaroid, dan detektor EMF sebelum kegelapan menelan kewarasanmu.
             </p>
 
+            {/* Two Game Modes Selector: Pure Game vs Mixed Real-Life/Real-Time */}
+            <div className="flex flex-col items-center gap-1 mb-2 sm:mb-2.5 w-full max-w-lg">
+              <div className="grid grid-cols-2 gap-1.5 w-full p-1 bg-[#14101a]/92 border border-[#45394f]">
+                {(['GAME', 'HYBRID'] as GameMode[]).map((gm) => {
+                  const active = hud.gameMode === gm;
+                  return (
+                    <button
+                      key={gm}
+                      type="button"
+                      onClick={() => engineRef.current?.setGameMode(gm)}
+                      className={`px-2.5 py-1.5 text-left cursor-pointer transition-colors border ${
+                        active
+                          ? gm === 'GAME'
+                            ? 'bg-[#362028] border-[#e08b63] text-[#ffebd9]'
+                            : 'bg-[#1a2f3b] border-[#6bd4e8] text-[#dffaff]'
+                          : 'bg-transparent border-transparent text-[#afa3ba] hover:text-[#ece6dc]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-pixel text-[10px] sm:text-[11px] truncate">
+                          {GAME_MODE_META[gm].label}
+                        </span>
+                        <span className="font-mono-hud text-[9px] opacity-85 shrink-0">
+                          {GAME_MODE_META[gm].badge}
+                        </span>
+                      </div>
+                      <p className="text-[9px] sm:text-[10px] opacity-80 leading-tight mt-0.5 line-clamp-1">
+                        {gm === 'GAME' ? 'Cerita & seram tulen' : 'Permainan + real-life & masa nyata'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] sm:text-[11px] text-[#c7bdd0] text-center leading-tight">
+                {GAME_MODE_META[hud.gameMode].desc}
+              </p>
+            </div>
+
             {/* Difficulty / Tutorial Mode Selector */}
             <div className="flex flex-col items-center gap-1 sm:gap-1.5 mb-2.5 sm:mb-4 w-full max-w-lg">
               <div className="flex flex-wrap items-center justify-center gap-1 p-1 bg-[#14101a]/90 border border-[#45394f]">
@@ -804,15 +823,6 @@ export default function App() {
               >
                 <Settings className="w-3.5 h-3.5 text-[#87e0b6]" />
                 Grafik & {settings.targetFps} FPS
-              </button>
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="flex items-center gap-1.5 px-3 py-1 text-[11px] text-[#87e0b6] hover:text-white bg-[#10241b]/80 hover:bg-[#183628] border border-[#5cb58d] cursor-pointer transition-colors"
-                title="Aktifkan Layar Penuh"
-              >
-                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                {isFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}
               </button>
             </div>
 
@@ -1023,15 +1033,6 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={toggleFullscreen}
-              className="w-9 h-9 flex items-center justify-center bg-[#15111b]/90 hover:bg-[#261f30] border-2 border-[#594b63] text-[#ede3d5] cursor-pointer"
-              title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh Edge-to-Edge'}
-              aria-label="Layar Penuh"
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4 text-[#87e0b6]" /> : <Maximize2 className="w-4 h-4 text-[#87e0b6]" />}
-            </button>
-            <button
-              type="button"
               onClick={() => engineRef.current?.toggleMute()}
               className="w-9 h-9 flex items-center justify-center bg-[#15111b]/90 hover:bg-[#261f30] border-2 border-[#594b63] text-[#ede3d5] cursor-pointer"
               aria-label={hud.muted ? 'Nyalakan Suara' : 'Matikan Suara'}
@@ -1202,6 +1203,7 @@ export default function App() {
       {hud.screen === 'PUZZLE' && hud.activePuzzle && (
         <PuzzleModal
           puzzleId={hud.activePuzzle}
+          gameMode={hud.gameMode}
           cluesFound={hud.cluesFound}
           hintsRemaining={hud.hintsRemaining}
           onRequestHint={(id) => engineRef.current?.requestHint(id) ?? null}
@@ -1247,8 +1249,11 @@ export default function App() {
           <div className="w-full max-w-lg max-h-[94%] overflow-y-auto pixel-panel p-4 sm:p-5 flex flex-col gap-2.5 text-center">
             <div>
               <h2 className="font-pixel text-base sm:text-lg text-[#f0cfa0]">GAME DIJEDA</h2>
+              <p className="text-[10px] text-[#87d9eb] font-medium mt-0.5">
+                {GAME_MODE_META[hud.gameMode].label} ({GAME_MODE_META[hud.gameMode].badge})
+              </p>
               <p className="text-[11px] text-[#aba0b5]">
-                {hud.roomName} · {hud.cluesFound.length}/{Object.keys(CLUES).length} Bukti · {formatTime(hud.elapsedSeconds)}
+                {hud.roomName} · {hud.solvedPuzzles.length}/{hud.totalPuzzles} Teka-Teki · {hud.cluesFound.length}/{Object.keys(CLUES).length} Bukti · {formatTime(hud.elapsedSeconds)}
               </p>
             </div>
             {/* Switch difficulty on the fly */}
@@ -1315,16 +1320,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={toggleFullscreen}
-                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] font-medium pixel-btn bg-[#132b21] hover:bg-[#1a382b] border-[#5cb58d] text-[#e0fff2] cursor-pointer"
-              >
-                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-[#87e0b6] shrink-0" /> : <Maximize2 className="w-3.5 h-3.5 text-[#87e0b6] shrink-0" />}
-                <span className="truncate">{isFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}</span>
-              </button>
-              <button
-                type="button"
                 onClick={handleReplayIntro}
-                className="flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] text-[#cfa775] bg-[#1a1521] hover:bg-[#282033] border border-[#4f3e59] cursor-pointer"
+                className="col-span-2 flex items-center justify-center gap-1.5 py-2 px-2 text-[11px] text-[#cfa775] bg-[#1a1521] hover:bg-[#282033] border border-[#4f3e59] cursor-pointer"
               >
                 <Film className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Putar Intro</span>
@@ -1377,10 +1374,16 @@ export default function App() {
               Dengan Liontin Perak, Kemenyan Putih, dan Buku Harian Asli, segel elemen berhasil mengikat
               Penjaga Kenanga. Rantai di pintu utama terlepas — fajar akhirnya menyingsing di Panti Asuhan Kenanga.
             </p>
-            <div className="grid grid-cols-3 gap-2 py-3 border-y border-[#3e3236] font-mono-hud text-xs">
+            <div className="grid grid-cols-4 gap-2 py-3 border-y border-[#3e3236] font-mono-hud text-xs">
               <div>
                 <div className="text-[#9e918a] text-[10px]">WAKTU</div>
                 <div className="text-[#ffd984] font-bold">{formatTime(hud.elapsedSeconds)}</div>
+              </div>
+              <div>
+                <div className="text-[#9e918a] text-[10px]">PUZZLE</div>
+                <div className="text-[#87e0b6] font-bold">
+                  {hud.solvedPuzzles.length}/{hud.totalPuzzles}
+                </div>
               </div>
               <div>
                 <div className="text-[#9e918a] text-[10px]">BUKTI</div>

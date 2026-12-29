@@ -13,7 +13,7 @@ import {
   type GhostModel3D,
   type MaterialLibrary,
 } from './models3d';
-import { DEFAULT_SETTINGS, loadSavedSettings } from './settings';
+import { DEFAULT_SETTINGS, isLegacyLowEndDevice, loadSavedSettings } from './settings';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures3d';
 import type {
   DialogMessage,
@@ -21,6 +21,7 @@ import type {
   Direction,
   DoorDef,
   FlashlightMode,
+  GameMode,
   GameScreen,
   GameSettings,
   GhostEntity,
@@ -29,6 +30,11 @@ import type {
   PuzzleId,
   TileType,
   WhisperMessage,
+} from './types';
+import {
+  GAME_MODE_TOTAL_PUZZLES,
+  HYBRID_MODE_TOTAL_PUZZLES,
+  REAL_LIFE_PUZZLES,
 } from './types';
 import {
   ARCHIVIST_WAYPOINTS,
@@ -49,6 +55,17 @@ import {
 
 const BEST_TIME_KEY = 'arsip_kenanga_best_time';
 const CHECKPOINT_KEY = 'arsip_kenanga_checkpoint_v1';
+const GAME_MODE_KEY = 'arsip_kenanga_gamemode_v1';
+
+function loadSavedGameMode(): GameMode {
+  try {
+    const raw = localStorage.getItem(GAME_MODE_KEY);
+    if (raw === 'GAME' || raw === 'HYBRID') return raw;
+  } catch {
+    // ignore
+  }
+  return 'HYBRID';
+}
 
 // 1 game tile = 2.6 meters in 3D world space (spacious claustrophobic L4D corridor feel)
 const CELL = 2.6;
@@ -153,6 +170,7 @@ const HORROR_POST_SHADER = {
 interface Floor2Checkpoint {
   savedAt: string;
   difficulty: DifficultyMode;
+  gameMode?: GameMode;
   elapsedSeconds: number;
   sanity: number;
   battery: number;
@@ -175,6 +193,9 @@ export class ArsipKenangaEngine {
 
   // Three.js core
   private isSoftwareGl = false;
+  private isLegacyLowEnd = false;
+  private drsScale = 1.0;
+  private drsAccumTime = 0;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -183,6 +204,8 @@ export class ArsipKenangaEngine {
   private tex!: ProceduralTextureSet;
   private mats!: MaterialLibrary;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
+  private roomLightPool: THREE.PointLight[] = [];
+  private roomFixtureMeta: Array<{ x: number; z: number; color: number; intensity: number; phase: number; broken: boolean }> = [];
 
   // Dynamic 3D scene groups & meshes
   private worldGroup = new THREE.Group();
@@ -234,9 +257,10 @@ export class ArsipKenangaEngine {
   // Game state
   private screen: GameScreen = 'TITLE';
   private difficulty: DifficultyMode = 'GHOST';
+  private gameMode: GameMode = loadSavedGameMode();
   private map: TileType[][] = createInitialMap();
   private doors: DoorDef[] = createInitialDoors();
-  private props: InteractableObj[] = createInitialInteractables();
+  private props: InteractableObj[] = this.getFilteredInteractables();
   private bestTimeSeconds: number | null = null;
   private tutorialFlags = {
     moved: false,
@@ -387,7 +411,12 @@ export class ArsipKenangaEngine {
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+    this.isLegacyLowEnd = isLegacyLowEndDevice();
     this.settings = loadSavedSettings();
+    const lowEndMode = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('perf-lite', lowEndMode);
+    }
     try {
       const saved = localStorage.getItem(BEST_TIME_KEY);
       if (saved) this.bestTimeSeconds = Number(saved);
@@ -396,25 +425,29 @@ export class ArsipKenangaEngine {
     }
     this.loadCheckpointMeta();
 
-    // Renderer tuned for silky FPS with L4D cinematic ACES lighting
+    // Renderer tuned for silky FPS on both Android < 10 and modern GPUs
     const isHighQuality =
       !this.isSoftwareGl &&
+      !this.isLegacyLowEnd &&
       (this.settings.graphicsPreset === 'HIGH' || this.settings.graphicsPreset === 'ULTRA');
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: isHighQuality,
       powerPreference: 'high-performance',
+      precision: lowEndMode ? 'mediump' : 'highp',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMapping = lowEndMode ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = lowEndMode ? 1.0 : 1.18;
     const capDpr = this.isSoftwareGl
       ? 1
-      : this.settings.graphicsPreset === 'ULTRA'
-        ? 1.5
-        : this.settings.graphicsPreset === 'HIGH'
-          ? 1.25
-          : 1.0;
+      : lowEndMode
+        ? 0.9
+        : this.settings.graphicsPreset === 'ULTRA'
+          ? 1.5
+          : this.settings.graphicsPreset === 'HIGH'
+            ? 1.25
+            : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, capDpr));
     this.renderer.shadowMap.enabled = isHighQuality;
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
@@ -423,24 +456,26 @@ export class ArsipKenangaEngine {
     // Scene + L4D sickly dark green-slate atmospheric fog
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x070a09);
-    this.scene.fog = new THREE.FogExp2(0x090d0b, 0.068);
+    this.scene.fog = new THREE.FogExp2(0x090d0b, lowEndMode ? 0.075 : 0.068);
 
-    // Studio PBR environment reflection (mandatory on every device)
-    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    // Studio PBR environment reflection (skipped on Android < 10 / LOW mode to avoid heavy cubemap lookups per pixel)
+    if (!lowEndMode) {
+      this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    }
 
     // Perspective camera (First-Person survival horror lens)
-    this.camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 110);
+    this.camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, lowEndMode ? 65 : 110);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Procedural textures & PBR materials
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    // Procedural textures & PBR materials (anisotropy capped to 1 on Android < 10)
+    const maxAniso = lowEndMode ? 1 : this.renderer.capabilities.getMaxAnisotropy();
     this.tex = createProceduralTextures(maxAniso);
     this.mats = createMaterialLibrary(this.tex);
 
     // Warm/cool contrast base lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x4c626e, 0x261d16, 0.52);
+    this.hemiLight = new THREE.HemisphereLight(0x526b78, 0x2c221a, lowEndMode ? 0.85 : 0.52);
     this.scene.add(this.hemiLight);
 
     this.lightningDirLight = new THREE.DirectionalLight(0x9bd2ff, 0.25);
@@ -496,8 +531,8 @@ export class ArsipKenangaEngine {
     this.endingGroup.visible = false;
     this.scene.add(this.endingGroup);
 
-    // Post-processing pipeline (only on real GPU + HIGH/ULTRA to eliminate lag!)
-    if (!this.isSoftwareGl) {
+    // Post-processing pipeline (skipped on software GL, Android < 10, and LOW preset to eliminate lag!)
+    if (!lowEndMode) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.postPass = new ShaderPass(HORROR_POST_SHADER);
@@ -725,32 +760,49 @@ export class ArsipKenangaEngine {
       { id: 'archive_f2', cx: 42.5, cz: 7.0, color: 0x9ee0f0, intensity: 6.8 },
       { id: 'hall_f2', cx: 42.5, cz: 16.0, color: 0x82b8cc, intensity: 4.5 },
     ];
+    const lowEndBuild = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    this.ceilingLights = [];
+    this.roomLightPool = [];
+    this.roomFixtureMeta = [];
     fixtureRooms.forEach((f, idx) => {
       const fx = f.cx * CELL;
       const fz = f.cz * CELL;
       const canopy = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.34, 0.14, 12),
+        new THREE.CylinderGeometry(0.18, 0.34, 0.14, lowEndBuild ? 6 : 12),
         this.mats.rustIron,
       );
       canopy.position.set(fx, WALL_H - 0.16, fz);
-      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 6), this.mats.ebony);
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, lowEndBuild ? 4 : 6), this.mats.ebony);
       cord.position.set(fx, WALL_H - 0.4, fz);
       const bulbMat = new THREE.MeshBasicMaterial({ color: f.color });
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), bulbMat);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, lowEndBuild ? 6 : 10, lowEndBuild ? 6 : 10), bulbMat);
       bulb.position.set(fx, WALL_H - 0.62, fz);
       this.worldGroup.add(canopy, cord, bulb);
 
-      const pl = new THREE.PointLight(f.color, f.intensity, 18, 1.5);
-      pl.position.set(fx, WALL_H - 0.72, fz);
-      this.worldGroup.add(pl);
-      this.ceilingLights.push({
-        light: pl,
-        baseIntensity: f.intensity,
-        bulbMat,
-        phase: idx * 1.7,
-        broken: idx === 3 || idx === 4 || idx === 7,
-      });
+      const broken = idx === 3 || idx === 4 || idx === 7;
+      this.roomFixtureMeta.push({ x: fx, z: fz, color: f.color, intensity: f.intensity, phase: idx * 1.7, broken });
+      if (!lowEndBuild) {
+        const pl = new THREE.PointLight(f.color, f.intensity, 18, 1.5);
+        pl.position.set(fx, WALL_H - 0.72, fz);
+        this.worldGroup.add(pl);
+        this.ceilingLights.push({
+          light: pl,
+          baseIntensity: f.intensity,
+          bulbMat,
+          phase: idx * 1.7,
+          broken,
+        });
+      }
     });
+    if (lowEndBuild) {
+      // 2-slot reusable PointLight pool slashes Android < 10 fragment shader lights from 14 to 2!
+      for (let i = 0; i < 2; i++) {
+        const pooled = new THREE.PointLight(0xffd19c, 6.5, 20, 1.4);
+        pooled.position.set(17.5 * CELL, WALL_H - 0.72, 13.0 * CELL);
+        this.worldGroup.add(pooled);
+        this.roomLightPool.push(pooled);
+      }
+    }
 
     // Hinged 3D Doors
     for (const d of this.doors) {
@@ -769,8 +821,8 @@ export class ArsipKenangaEngine {
       hinge.position.set(-CELL / 2, 0, 0);
       const leaf = new THREE.Mesh(new THREE.BoxGeometry(CELL * 0.94, WALL_H * 0.88, 0.2), dMat);
       leaf.position.set(CELL / 2, WALL_H * 0.44, 0);
-      leaf.castShadow = !this.isSoftwareGl;
-      leaf.receiveShadow = true;
+      leaf.castShadow = !lowEndBuild;
+      leaf.receiveShadow = !lowEndBuild;
       const handle = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), this.mats.brass);
       handle.position.set(CELL * 0.82, 1.15, 0.14);
       const handleBack = handle.clone();
@@ -785,8 +837,9 @@ export class ArsipKenangaEngine {
 
     // All composite 3D interactable props
     let dynamicPointLights = 0;
+    const maxPropLights = lowEndBuild ? 0 : 6;
     for (const obj of this.props) {
-      const allowPl = (obj.kind === 'candle' || obj.kind === 'fireplace' || obj.kind === 'altar') && dynamicPointLights < 6;
+      const allowPl = (obj.kind === 'candle' || obj.kind === 'fireplace' || obj.kind === 'altar') && dynamicPointLights < maxPropLights;
       if (allowPl) dynamicPointLights++;
 
       const w = obj.w ?? 1;
@@ -811,7 +864,9 @@ export class ArsipKenangaEngine {
 
   private buildAtmosphericParticles(): void {
     // Floating dust motes — animated via mesh offset (zero per-frame GPU upload!)
-    const count = Math.max(40, Math.floor(140 * Math.max(0.35, this.settings.dustDensity)));
+    const lowEndBuild = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    const baseDust = lowEndBuild ? 24 : 140;
+    const count = Math.max(12, Math.floor(baseDust * Math.max(0.2, this.settings.dustDensity)));
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -838,8 +893,9 @@ export class ArsipKenangaEngine {
     this.rainGroup = new THREE.Group();
     this.rainSheets = [];
 
-    // Shared geometry for falling rain streaks outside window tiles
-    const streaksPerWindow = 18;
+    // Shared geometry for falling rain streaks outside window tiles (lighter on Android < 10)
+    const lowEndRain = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
+    const streaksPerWindow = lowEndRain ? 6 : 18;
     const verts = new Float32Array(streaksPerWindow * 2 * 3);
     for (let i = 0; i < streaksPerWindow; i++) {
       const rx = (Math.random() - 0.5) * CELL * 0.92;
@@ -1092,11 +1148,17 @@ export class ArsipKenangaEngine {
   public applySettings(next: GameSettings): void {
     this.settings = { ...next };
     this.audio.setAmbientPreset(next.ambientPreset);
+    const lowEndMode = this.isSoftwareGl || this.isLegacyLowEnd || next.graphicsPreset === 'LOW';
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('perf-lite', lowEndMode);
+    }
     const isHigh =
       !this.isSoftwareGl &&
+      !this.isLegacyLowEnd &&
       (next.graphicsPreset === 'HIGH' || next.graphicsPreset === 'ULTRA');
     this.renderer.shadowMap.enabled = isHigh;
     this.flashlight.castShadow = isHigh;
+    this.drsScale = 1.0;
     this.applyDifficultyAtmosphere();
     this.resize();
   }
@@ -1114,7 +1176,12 @@ export class ArsipKenangaEngine {
         : 1280;
     const fallbackH =
       typeof window !== 'undefined'
-        ? Math.min(window.innerWidth, window.innerHeight)
+        ? Math.min(
+            window.innerWidth || Infinity,
+            window.innerHeight || Infinity,
+            vv?.width || Infinity,
+            vv?.height || Infinity,
+          )
         : 720;
 
     // Always use untransformed layout dimensions (clientWidth/clientHeight) so a 90deg CSS rotation never swaps width/height
@@ -1129,7 +1196,9 @@ export class ArsipKenangaEngine {
         ? explicitH
         : parent && parent.clientHeight > 0
           ? parent.clientHeight
-          : fallbackH;
+          : Number.isFinite(fallbackH) && fallbackH > 0
+            ? fallbackH
+            : 720;
 
     // Guarantee landscape aspect internally with zero empty edges
     const w = Math.max(320, Math.round(rawW));
@@ -1150,19 +1219,28 @@ export class ArsipKenangaEngine {
     }
     this.camera.updateProjectionMatrix();
 
+    const lowEndMode = this.isSoftwareGl || this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW';
     const capDpr = this.isSoftwareGl
       ? 1
-      : this.settings.graphicsPreset === 'ULTRA'
-        ? 1.5
-        : this.settings.graphicsPreset === 'HIGH'
-          ? 1.25
-          : 1.0;
-    const dpr = Math.min(
-      capDpr,
-      (window.devicePixelRatio || 1) * Math.min(1.15, Math.max(0.65, this.settings.renderScale)),
+      : lowEndMode
+        ? 0.9
+        : this.settings.graphicsPreset === 'ULTRA'
+          ? 1.5
+          : this.settings.graphicsPreset === 'HIGH'
+            ? 1.25
+            : 1.0;
+    const dpr = Math.max(
+      0.5,
+      Math.min(
+        capDpr,
+        (window.devicePixelRatio || 1) *
+          Math.min(1.15, Math.max(0.55, this.settings.renderScale)) *
+          this.drsScale,
+      ),
     );
-    this.renderer.setPixelRatio(Math.max(0.65, dpr));
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
+    this.composer?.setPixelRatio(dpr);
     this.composer?.setSize(w, h);
   };
 
@@ -1207,6 +1285,21 @@ export class ArsipKenangaEngine {
       this.fpsAccumMs = 0;
     }
 
+    // Dynamic Resolution Scaling (DRS) governor keeps Android < 10 buttery smooth under load
+    if (!this.isSoftwareGl && this.screen === 'PLAYING') {
+      this.drsAccumTime += dt;
+      if (this.drsAccumTime >= 2.0) {
+        this.drsAccumTime = 0;
+        if (this.measuredFps < 36 && this.drsScale > 0.65) {
+          this.drsScale = Math.max(0.65, this.drsScale - 0.1);
+          this.resize();
+        } else if (this.measuredFps > 54 && this.drsScale < 1.0) {
+          this.drsScale = Math.min(1.0, this.drsScale + 0.05);
+          this.resize();
+        }
+      }
+    }
+
     this.update(dt);
     this.render();
     this.scheduleNextFrame();
@@ -1234,6 +1327,28 @@ export class ArsipKenangaEngine {
     this.emitHud();
   }
 
+  private getFilteredInteractables(): InteractableObj[] {
+    const all = createInitialInteractables();
+    if (this.gameMode === 'GAME') {
+      return all.filter((obj) => !obj.puzzleId || !REAL_LIFE_PUZZLES.includes(obj.puzzleId));
+    }
+    return all;
+  }
+
+  public setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    try {
+      localStorage.setItem(GAME_MODE_KEY, mode);
+    } catch {
+      // ignore
+    }
+    this.props = this.getFilteredInteractables();
+    if (this.screen === 'TITLE') {
+      this.buildWorld3D();
+    }
+    this.emitHud();
+  }
+
   private applyDifficultyAtmosphere(): void {
     const isNightmare = this.difficulty === 'NIGHTMARE';
     // Keep the original dark gritty horror mood completely preserved for Nightmare mode
@@ -1253,7 +1368,7 @@ export class ArsipKenangaEngine {
 
     this.map = createInitialMap();
     this.doors = createInitialDoors();
-    this.props = createInitialInteractables();
+    this.props = this.getFilteredInteractables();
     this.cluesFound.clear();
     this.deductionsFound.clear();
     this.solvedPuzzles.clear();
@@ -1366,6 +1481,7 @@ export class ArsipKenangaEngine {
       const cp: Floor2Checkpoint = {
         savedAt: 'Lantai 2',
         difficulty: this.difficulty,
+        gameMode: this.gameMode,
         elapsedSeconds: this.elapsedSeconds,
         sanity: Math.max(55, this.player.sanity),
         battery: Math.max(50, this.player.battery),
@@ -1394,6 +1510,9 @@ export class ArsipKenangaEngine {
       const raw = localStorage.getItem(CHECKPOINT_KEY);
       if (!raw) return false;
       const cp = JSON.parse(raw) as Floor2Checkpoint;
+      if (cp.gameMode === 'GAME' || cp.gameMode === 'HYBRID') {
+        this.gameMode = cp.gameMode;
+      }
       this.startGame(cp.difficulty);
       this.elapsedSeconds = cp.elapsedSeconds ?? 0;
       this.player.sanity = cp.sanity ?? 80;
@@ -1692,6 +1811,42 @@ export class ArsipKenangaEngine {
       this.polaroidScore += 300;
       this.polaroidCount += 2;
       this.showDialog('Kriptogram Arsip', 'Pesan rahasia terpecahkan! +300 Skor & +2 Film Polaroid.', 'clue', 5);
+    } else if (puzzleId === 'realtime_clock') {
+      this.cluesFound.add('nota_masa_nyata');
+      this.polaroidScore += 250;
+      this.player.sanity = Math.min(100, this.player.sanity + 15);
+      this.audio.playBellToll();
+      this.showDialog('Penambat Masa Nyata Aktif!', 'Jam hidup selaras dengan masa dunia sebenar! (+250 Skor & +15 Saniti).', 'clue', 6);
+    } else if (puzzleId === 'calendar_lock') {
+      this.cluesFound.add('nota_masa_nyata');
+      this.items.battery = (this.items.battery ?? 0) + 1;
+      this.items.pill = (this.items.pill ?? 0) + 1;
+      this.polaroidCount += 2;
+      this.polaroidScore += 300;
+      this.showDialog('Penambat Tarikh Aktif!', 'Kalendar 1987 dipatahkan ke hari ini! (+1 Baterai, +1 Pil, +2 Polaroid, +300 Skor).', 'clue', 6);
+    } else if (puzzleId === 'rotary_phone') {
+      this.cluesFound.add('rakaman_telefon');
+      this.items.pill = (this.items.pill ?? 0) + 1;
+      this.items.battery = (this.items.battery ?? 0) + 1;
+      this.polaroidScore += 300;
+      this.showDialog('Telefon Dail Tersambung', 'Rakaman kecemasan 1987 terbuka! (+1 Pil, +1 Baterai, +300 Skor).', 'clue', 5.5);
+    } else if (puzzleId === 'radio_tuner') {
+      this.cluesFound.add('siaran_radio');
+      this.polaroidCount += 2;
+      this.player.sanity = Math.min(100, this.player.sanity + 20);
+      this.polaroidScore += 350;
+      this.showDialog('Siaran Radio Dirakam', 'Gelombang masa lalu & masa kini terungkap! (+2 Polaroid, +20 Saniti, +350 Skor).', 'clue', 5.5);
+    } else if (puzzleId === 'medicine_mix') {
+      this.cluesFound.add('nota_dos_selamat');
+      this.items.pill = (this.items.pill ?? 0) + 2;
+      this.player.sanity = Math.min(100, this.player.sanity + 25);
+      this.polaroidScore += 300;
+      this.showDialog('Dos Farmasi Selamat', 'Bancuhan herba tepat & selamat! (+2 Pil Penenang, +25 Saniti, +300 Skor).', 'clue', 5.5);
+    } else if (puzzleId === 'compass_sundial') {
+      this.items.battery = (this.items.battery ?? 0) + 1;
+      this.polaroidCount += 2;
+      this.polaroidScore += 350;
+      this.showDialog('Kompas Langit Sejajar', 'Arah matahari/bintang dunia sebenar tepat! (+1 Baterai, +2 Polaroid, +350 Skor).', 'clue', 5.5);
     } else if (puzzleId === 'ritual') {
       this.audio.playBellToll();
       const timeMs = Math.round(this.elapsedSeconds * 1000);
@@ -1857,10 +2012,22 @@ export class ArsipKenangaEngine {
         return;
       }
       if (target.puzzleId === 'ritual') {
-        const ok = (this.items.relic_locket ?? 0) > 0 && (this.items.relic_incense ?? 0) > 0 && (this.items.relic_diary ?? 0) > 0;
-        if (!ok) {
+        const hasRelics = (this.items.relic_locket ?? 0) > 0 && (this.items.relic_incense ?? 0) > 0 && (this.items.relic_diary ?? 0) > 0;
+        if (!hasRelics) {
           this.showDialog('Altar Pengusiran', 'Kumpulkan 3 relik dulu: Liontin Perak, Kemenyan Putih, dan Buku Harian Asli.', 'danger', 5);
           return;
+        }
+        if (this.gameMode === 'HYBRID') {
+          const hasTimeAnchor = this.solvedPuzzles.has('realtime_clock') && this.solvedPuzzles.has('calendar_lock');
+          if (!hasTimeAnchor) {
+            this.showDialog(
+              'Altar Pengusiran Terkunci Gelung 1987',
+              'Selesaikan Penambat Realiti dulu: Jam Hidup Masa Nyata (Serambi) & Kalendar Meja Abadi (Perpustakaan) menggunakan masa & tarikh sebenar hari ini!',
+              'danger',
+              6,
+            );
+            return;
+          }
         }
       }
       this.audio.playClick(580);
@@ -1945,11 +2112,23 @@ export class ArsipKenangaEngine {
               : id === 'archive_lock'
                 ? 'Lokasi: Lantai 2 (naik tangga di Perpustakaan Barat) → Lemari Arsip Besi. Kode tanggal kebakaran tersimpan pada noda UV di lorong Lt.2: 1 - 2 - 0 - 7.'
                 : id === 'nurse_quiz'
-                  ? 'Lokasi: Kuis Perawat Dewi — jawaban tersimpan dalam catatan harian di Jurnal [J] bagian Arsip & Buku Tamu Serambi.'
+                  ? 'Lokasi: Kuis Perawat Dewi — guna logik keselamatan kebakaran (merangkak rendah), nombor GSM 112, pukul 03:15, dan bulan sebenar hari ini.'
                   : id === 'cryptogram'
-                    ? 'Lokasi: Kriptogram Arsip — kunci sandi tersimpan pada bundel Catatan Harian setelah Lemari Arsip Lantai 2 terbuka.'
-                    : id === 'ritual'
-                      ? 'Lokasi: Bawah Tanah Utara → Altar Pengusiran. Posisi elemen tersimpan pada tulisan UV dinding ritual: Atas=API · Kanan=AIR · Bawah=TANAH · Kiri=ANGIN.'
+                    ? 'Lokasi: Kriptogram Bawah Tanah — anjak Caesar (-3) supaya NHQDQJD menjadi KENANGA.'
+                    : id === 'realtime_clock'
+                      ? 'Jam Hidup (Serambi): Tetapkan jam & minit tepat sama seperti masa sebenar di telefon/jam tangan anda sekarang.'
+                      : id === 'calendar_lock'
+                        ? 'Kalendar Abadi (Perpustakaan): Tetapkan Hari, Tarikh, Bulan & Tahun HARI INI di dunia sebenar.'
+                        : id === 'rotary_phone'
+                          ? 'Telefon Dail (Serambi): Dail bomba (994/999/112), kemudian 0315, kemudian tarikh hari ini format DDMM.'
+                          : id === 'radio_tuner'
+                            ? 'Radio Analog (Asrama): AM 870 kHz → FM 103.5 MHz → FM (88 + jam sekarang).1 MHz.'
+                            : id === 'medicine_mix'
+                              ? 'Kotak Ubat (Arsip Lt.2): Pilih Madu + Garam + Kayu Putih, air 100 ml, suhu 40°C. Jangan campur peluntur!'
+                              : id === 'compass_sundial'
+                                ? 'Kompas Langit (Lorong Lt.2): Pagi=Timur, Tengah Hari=Utara/Selatan, Petang=Barat, Malam=Utara.'
+                                : id === 'ritual'
+                                  ? 'Lokasi: Bawah Tanah Utara → Altar Pengusiran. Posisi elemen tersimpan pada tulisan UV dinding ritual: Atas=API · Kanan=AIR · Bawah=TANAH · Kiri=ANGIN.'
                       : !this.solvedPuzzles.has('clock')
                         ? 'Menuju Jam Bandul di Serambi Utama (tengah ruangan). Nyalakan Senter UV [F] lalu periksa noda lantai & Buku Tamu di meja resepsionis (03:15).'
                         : !this.solvedPuzzles.has('piano')
@@ -2466,8 +2645,27 @@ export class ArsipKenangaEngine {
 
     this.updatePostUniforms(dt);
 
+    // Update 2-slot pooled ceiling lights on Android < 10 / LOW mode (zero extra shader cost!)
+    if (this.roomLightPool.length > 0 && this.roomFixtureMeta.length > 0) {
+      const pxw = (this.player.x / TILE_SIZE) * CELL;
+      const pzw = (this.player.y / TILE_SIZE) * CELL;
+      const sorted = this.roomFixtureMeta
+        .map((m) => ({ m, d: (m.x - pxw) * (m.x - pxw) + (m.z - pzw) * (m.z - pzw) }))
+        .sort((a, b) => a.d - b.d);
+      for (let i = 0; i < this.roomLightPool.length; i++) {
+        const pick = sorted[i]?.m;
+        if (!pick) continue;
+        const pl = this.roomLightPool[i];
+        pl.position.set(pick.x, WALL_H - 0.72, pick.z);
+        pl.color.setHex(pick.color);
+        const flicker = pick.broken ? (Math.sin(this.time * 11 + pick.phase) > 0.2 ? 0.85 : 0.25) : 1.0;
+        pl.intensity = pick.intensity * flicker;
+      }
+    }
+
     this.hudThrottleTimer += dt;
-    if (this.hudThrottleTimer >= 0.1) {
+    const hudInterval = this.isLegacyLowEnd || this.settings.graphicsPreset === 'LOW' ? 0.18 : 0.1;
+    if (this.hudThrottleTimer >= hudInterval) {
       this.hudThrottleTimer = 0;
       this.emitHud();
     }
@@ -2695,9 +2893,15 @@ export class ArsipKenangaEngine {
 
   private getObjectiveText(): string {
     if (!this.solvedPuzzles.has('clock')) return 'Periksa Jam Bandul di Serambi Utama dengan Lampu UV [F]';
+    if (this.gameMode === 'HYBRID' && !this.solvedPuzzles.has('realtime_clock')) {
+      return 'Selaraskan Jam Hidup (Serambi) dengan MASA SEBENAR sekarang';
+    }
     if (!this.solvedPuzzles.has('piano')) return 'Buka Ruang Musik & pecahkan melodi Piano Antik';
     if (!this.solvedPuzzles.has('breaker')) return 'Pasang sikring di Panel Listrik 9V (Gudang Tenggara)';
     if (!this.solvedPuzzles.has('safe')) return 'Pecahkan sandi Brankas Kepala Panti di Perpustakaan';
+    if (this.gameMode === 'HYBRID' && !this.solvedPuzzles.has('calendar_lock')) {
+      return 'Setel Kalendar Abadi (Perpustakaan) ke TARIKH HARI INI';
+    }
     return 'Bawa 3 Relik ke Altar Bawah Tanah Utara & lakukan ritual!';
   }
 
@@ -2773,6 +2977,9 @@ export class ArsipKenangaEngine {
       hallucinationIntensity: this.sanityDistortion,
       bestTimeSeconds: this.bestTimeSeconds,
       difficulty: this.difficulty,
+      gameMode: this.gameMode,
+      totalPuzzles:
+        this.gameMode === 'GAME' ? GAME_MODE_TOTAL_PUZZLES : HYBRID_MODE_TOTAL_PUZZLES,
       tutorialSteps: [
         { id: 'move', label: 'Gerak WASD / Joystick & Geser Layar', done: this.tutorialFlags.moved },
         { id: 'uv', label: 'Nyalakan Lampu UV [F]', done: this.tutorialFlags.usedUV },

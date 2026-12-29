@@ -6,8 +6,13 @@
   #root {
     width: 100%;
     height: 100%;
+    width: 100vw;
+    width: 100dvw;
+    height: 100vh;
+    height: 100dvh;
     margin: 0;
     padding: 0;
+    border: 0;
     overflow: hidden;
     position: fixed;
     top: 0;
@@ -16,11 +21,16 @@
     left: 0;
     background-color: #07060a;
     color: #ece8df;
+    color-scheme: dark;
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     touch-action: none;
     overscroll-behavior: none;
     -webkit-user-select: none;
     user-select: none;
+  }
+
+  canvas {
+    display: block;
   }
 }
 
@@ -33,8 +43,13 @@
   left: 0;
   width: 100%;
   height: 100%;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
   margin: 0;
   padding: 0;
+  border: 0;
   overflow: hidden;
   background-color: #07060a;
   touch-action: none;
@@ -480,3 +495,30 @@ input[type="range"].pixel-range::-moz-range-thumb {
   border: 2px solid #0b090e;
   cursor: pointer;
 }
+
+/* Lightweight compositor mode for Android < 10 / low-RAM devices */
+.perf-lite .pixel-panel,
+.perf-lite .pixel-panel-warm {
+  box-shadow: inset 0 0 0 1px #0b090e;
+}
+
+.perf-lite .scanlines {
+  display: none;
+}
+
+.perf-lite .animate-sanity-pulse,
+.perf-lite .animate-glitch-pulse,
+.perf-lite .animate-jitter,
+.perf-lite .animate-glitch-tear,
+.perf-lite .animate-sanity-shake,
+.perf-lite .animate-crimson-pulse,
+.perf-lite .animate-ember-edge,
+.perf-lite .animate-burn-spark {
+  animation: none !important;
+  filter: none !important;
+}
+
+.perf-lite .title-logo-svg {
+  filter: none !important;
+}
+

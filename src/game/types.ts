@@ -26,6 +26,8 @@ export type FlashlightMode = 'OFF' | 'NORMAL' | 'UV';
 
 export type DifficultyMode = 'GHOST' | 'EASY' | 'NORMAL' | 'HARD' | 'NIGHTMARE';
 
+export type GameMode = 'GAME' | 'HYBRID';
+
 export type StorySceneId =
   | 'intro'
   | 'arsip_1'
@@ -91,7 +93,34 @@ export type PropKind =
   | 'stairs_down'
   | 'archive_cabinet';
 
-export type PuzzleId = 'clock' | 'piano' | 'breaker' | 'safe' | 'ritual' | 'archive_lock' | 'nurse_quiz' | 'cryptogram';
+export type PuzzleId =
+  | 'clock'
+  | 'piano'
+  | 'breaker'
+  | 'safe'
+  | 'ritual'
+  | 'archive_lock'
+  | 'nurse_quiz'
+  | 'cryptogram'
+  | 'realtime_clock'
+  | 'calendar_lock'
+  | 'rotary_phone'
+  | 'radio_tuner'
+  | 'medicine_mix'
+  | 'compass_sundial';
+
+export const REAL_LIFE_PUZZLES: readonly PuzzleId[] = [
+  'realtime_clock',
+  'calendar_lock',
+  'rotary_phone',
+  'radio_tuner',
+  'medicine_mix',
+  'compass_sundial',
+];
+
+export const GAME_MODE_TOTAL_PUZZLES = 8;
+export const HYBRID_MODE_TOTAL_PUZZLES = 14;
+export const TOTAL_PUZZLES = HYBRID_MODE_TOTAL_PUZZLES;
 
 export interface ArchiveDiaryDef {
   id: string;
@@ -279,6 +308,8 @@ export interface HudSnapshot {
   hallucinationIntensity: number;
   bestTimeSeconds: number | null;
   difficulty: DifficultyMode;
+  gameMode: GameMode;
+  totalPuzzles: number;
   tutorialSteps: Array<{ id: string; label: string; done: boolean }>;
   hintsRemaining: number; // -1 = unlimited (Ghost mode)
   archiveUnlocked: boolean;

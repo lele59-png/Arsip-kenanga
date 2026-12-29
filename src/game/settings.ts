@@ -2,17 +2,56 @@ import type { GameSettings, GraphicsPreset } from './types';
 
 export const SETTINGS_STORAGE_KEY = 'arsip_kenanga_settings_v1';
 
+export function detectAndroidVersion(): number | null {
+  if (typeof navigator === 'undefined') return null;
+  const match = /Android\s+(\d+(?:\.\d+)?)/i.exec(navigator.userAgent || '');
+  if (!match) return null;
+  const ver = parseFloat(match[1]);
+  return Number.isFinite(ver) ? ver : null;
+}
+
+export function isLegacyLowEndDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const androidVer = detectAndroidVersion();
+  // Android below 10 (API < 29: Android 5, 6, 7, 8, 9)
+  if (androidVer !== null && androidVer < 10) return true;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 3) return true;
+  if (typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4) {
+    if (androidVer !== null) return true;
+  }
+  const chromeMatch = /Chrome\/(\d+)/i.exec(navigator.userAgent || '');
+  if (androidVer !== null && chromeMatch && parseInt(chromeMatch[1], 10) < 88) {
+    return true;
+  }
+  return false;
+}
+
 export const DEFAULT_SETTINGS: GameSettings = {
   graphicsPreset: 'MEDIUM',
-  targetFps: 120,
+  targetFps: 90,
   renderScale: 0.85,
-  dustDensity: 0.55,
+  dustDensity: 0.5,
   scanlines: false,
   crtGlitch: false,
   windowBeams: true,
   showFps: false,
   speedrunTimer: true,
   weatherMode: 'storm',
+  ambientPreset: 'classic',
+};
+
+export const LEGACY_ANDROID_SETTINGS: GameSettings = {
+  graphicsPreset: 'LOW',
+  targetFps: 60,
+  renderScale: 0.65,
+  dustDensity: 0.15,
+  scanlines: false,
+  crtGlitch: false,
+  windowBeams: false,
+  showFps: false,
+  speedrunTimer: true,
+  weatherMode: 'rain',
   ambientPreset: 'classic',
 };
 
@@ -28,11 +67,11 @@ export const GRAPHICS_PRESETS: Record<
   }
 > = {
   LOW: {
-    label: 'Rendah',
-    desc: 'Paling ringan & hemat baterai untuk perangkat spesifikasi rendah.',
+    label: 'Ringan (Android <10)',
+    desc: 'Paling lancar & bebas lag untuk Android lama (bawah Android 10) dan RAM kecil.',
     values: {
-      renderScale: 0.7,
-      dustDensity: 0.25,
+      renderScale: 0.65,
+      dustDensity: 0.15,
       scanlines: false,
       crtGlitch: false,
       windowBeams: false,
@@ -40,11 +79,11 @@ export const GRAPHICS_PRESETS: Record<
   },
   MEDIUM: {
     label: 'Sedang',
-    desc: 'Keseimbangan mulus antara ketajaman piksel dan performa 90 FPS.',
+    desc: 'Keseimbangan mulus antara ketajaman piksel dan performa 60–90 FPS.',
     values: {
       renderScale: 0.85,
-      dustDensity: 0.6,
-      scanlines: true,
+      dustDensity: 0.5,
+      scanlines: false,
       crtGlitch: false,
       windowBeams: true,
     },
@@ -74,10 +113,11 @@ export const GRAPHICS_PRESETS: Record<
 };
 
 export function loadSavedSettings(): GameSettings {
-  if (typeof window === 'undefined') return { ...DEFAULT_SETTINGS };
+  const base = isLegacyLowEndDevice() ? LEGACY_ANDROID_SETTINGS : DEFAULT_SETTINGS;
+  if (typeof window === 'undefined') return { ...base };
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return { ...base };
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     const validPreset: GraphicsPreset =
       parsed.graphicsPreset === 'LOW' ||
@@ -85,51 +125,51 @@ export function loadSavedSettings(): GameSettings {
       parsed.graphicsPreset === 'HIGH' ||
       parsed.graphicsPreset === 'ULTRA'
         ? parsed.graphicsPreset
-        : DEFAULT_SETTINGS.graphicsPreset;
+        : base.graphicsPreset;
     const validFps =
       parsed.targetFps === 30 ||
       parsed.targetFps === 60 ||
       parsed.targetFps === 90 ||
       parsed.targetFps === 120
         ? parsed.targetFps
-        : DEFAULT_SETTINGS.targetFps;
+        : base.targetFps;
     return {
       graphicsPreset: validPreset,
       targetFps: validFps,
       renderScale:
         typeof parsed.renderScale === 'number'
-          ? Math.max(0.65, Math.min(1.25, parsed.renderScale))
-          : DEFAULT_SETTINGS.renderScale,
+          ? Math.max(0.55, Math.min(1.25, parsed.renderScale))
+          : base.renderScale,
       dustDensity:
         typeof parsed.dustDensity === 'number'
           ? Math.max(0, Math.min(1.4, parsed.dustDensity))
-          : DEFAULT_SETTINGS.dustDensity,
+          : base.dustDensity,
       scanlines:
-        typeof parsed.scanlines === 'boolean' ? parsed.scanlines : DEFAULT_SETTINGS.scanlines,
+        typeof parsed.scanlines === 'boolean' ? parsed.scanlines : base.scanlines,
       crtGlitch:
-        typeof parsed.crtGlitch === 'boolean' ? parsed.crtGlitch : DEFAULT_SETTINGS.crtGlitch,
+        typeof parsed.crtGlitch === 'boolean' ? parsed.crtGlitch : base.crtGlitch,
       windowBeams:
-        typeof parsed.windowBeams === 'boolean' ? parsed.windowBeams : DEFAULT_SETTINGS.windowBeams,
-      showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : DEFAULT_SETTINGS.showFps,
+        typeof parsed.windowBeams === 'boolean' ? parsed.windowBeams : base.windowBeams,
+      showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : base.showFps,
       speedrunTimer:
         typeof parsed.speedrunTimer === 'boolean'
           ? parsed.speedrunTimer
-          : DEFAULT_SETTINGS.speedrunTimer,
+          : base.speedrunTimer,
       weatherMode:
         parsed.weatherMode === 'storm' ||
         parsed.weatherMode === 'rain' ||
         parsed.weatherMode === 'calm'
           ? parsed.weatherMode
-          : DEFAULT_SETTINGS.weatherMode,
+          : base.weatherMode,
       ambientPreset:
         parsed.ambientPreset === 'classic' ||
         parsed.ambientPreset === 'binaural' ||
         parsed.ambientPreset === 'whispers'
           ? parsed.ambientPreset
-          : DEFAULT_SETTINGS.ambientPreset,
+          : base.ambientPreset,
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...base };
   }
 }
 
